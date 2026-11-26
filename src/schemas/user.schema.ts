@@ -12,3 +12,12 @@ export const createUserSchema = z.object({
     ),
   password: z.string().min(8).max(72),
 });
+
+export const patchUserProfile = z.object({
+  email: z.email().max(254).toLowerCase().trim(),
+  username: z
+    .string()
+    .min(3)
+    .max(30)
+    .regex(/^[a-zA-Z0-9]+$/, "Username can only contain letters and numbers"),
+});
