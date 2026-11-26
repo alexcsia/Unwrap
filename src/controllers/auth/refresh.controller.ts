@@ -11,8 +11,19 @@ import { rotateRefreshToken } from "@/services/auth/rotateRefreshToken.service";
  * Cookies use httpOnly and secure settings in production.
  */
 export const refreshController = async (req: Request, res: Response) => {
+  const isProduction = process.env.NODE_ENV === "production";
+
+  const refreshCookieName = isProduction ? "__Secure-refresh" : "refresh";
+  const sessionCookieName = isProduction ? "__Host-session" : "session";
+
+  const cookieOptions = {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: isProduction ? ("none" as const) : ("lax" as const),
+  };
   try {
-    const reqRefreshToken = req.cookies.refresh;
+    const reqRefreshToken = req.cookies?.[refreshCookieName];
+
     if (!reqRefreshToken) {
       throw new ApiError(401, "UNAUTHENTICATED", "No refresh token provided");
     }
@@ -20,28 +31,33 @@ export const refreshController = async (req: Request, res: Response) => {
     const { accessToken, refreshToken } =
       await rotateRefreshToken(reqRefreshToken);
 
-    const isProd = process.env.NODE_ENV === "production";
-
-    res.cookie(isProd ? "__Secure-refresh" : "refresh", refreshToken, {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: "strict",
-      path: "/api/auth/refresh",
+    res.cookie(refreshCookieName, refreshToken, {
+      ...cookieOptions,
+      path: "/auth/refresh",
       maxAge: 7 * 24 * 60 * 60 * 1000,
     });
 
-    res.cookie(isProd ? "__Host-session" : "session", accessToken, {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: "strict",
+    res.cookie(sessionCookieName, accessToken, {
+      ...cookieOptions,
       path: "/",
       maxAge: 15 * 60 * 1000,
     });
 
-    res.status(200).json({ message: "Tokens refreshed successfully" });
+    res.status(200).json({
+      message: "Tokens refreshed successfully",
+    });
   } catch (error) {
-    res.clearCookie("accessToken", { path: "/" });
-    res.clearCookie("refreshToken", { path: "/api/auth/refresh" });
+    res.clearCookie(sessionCookieName, {
+      path: "/",
+      secure: isProduction,
+      sameSite: isProduction ? "none" : "lax",
+    });
+
+    res.clearCookie(refreshCookieName, {
+      path: "/auth/refresh",
+      secure: isProduction,
+      sameSite: isProduction ? "none" : "lax",
+    });
 
     throw error;
   }

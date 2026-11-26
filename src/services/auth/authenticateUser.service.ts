@@ -28,7 +28,11 @@ import prisma from "@/utils/prisma.util";
 export const authenticateUser = async (
   email: string,
   password: string,
-): Promise<{ accessToken: string; refreshToken: string }> => {
+): Promise<{
+  user: { email: string; username: string };
+  accessToken: string;
+  refreshToken: string;
+}> => {
   if (!email) {
     throw new ApiError(400, "BAD_REQUEST", `User email undefined`);
   }
@@ -51,6 +55,7 @@ export const authenticateUser = async (
   const session = await saveRefreshToken(prisma, user.id, hashedRefreshToken);
 
   return {
+    user: { username: user.displayName, email: user.email },
     accessToken: authTokens.accessToken,
     refreshToken: `${session.id}.${authTokens.refreshToken}`,
   };

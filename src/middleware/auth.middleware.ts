@@ -27,7 +27,10 @@ export const checkAuth = async (
     return next();
   }
 
-  const accessToken = req.cookies.session;
+  const isProd = process.env.NODE_ENV === "production";
+  const tokenName = isProd ? "__Host-session" : "session";
+
+  const accessToken = req.cookies?.[tokenName];
   if (!accessToken) {
     return next(new ApiError(401, "UNAUTHORIZED", "Missing access token"));
   }
