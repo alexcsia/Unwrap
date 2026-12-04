@@ -21,7 +21,7 @@ async function main() {
     await import("./musicBrainzEnrichment/enrichment.worker");
   const { lastfmWorker } = await import("./lastfmEnrichment/enrichment.worker");
   const { mergeWorker } = await import("./merger/merger.worker");
-  const { trackSweepWorker, scheduleTrackSweep } =
+  const { sweepWorker, scheduleTrackSweep } =
     await import("./sweeper/sweeper.worker");
   const { dedupeWorker } = await import("./dedupeAndEnrich/dedupe.worker");
   await scheduleTrackSweep();
@@ -44,7 +44,7 @@ async function main() {
         musicBrainzWorker.close(),
         lastfmWorker.close(),
         mergeWorker.close(),
-        trackSweepWorker.close(),
+        sweepWorker.close(),
         dedupeWorker.close(),
       ]);
       await Promise.all([redisConnection.quit(), redisCache.quit()]);

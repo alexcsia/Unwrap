@@ -1,8 +1,8 @@
-import { mergeQueue, type MergeJobData } from "@/lib/queue";
+import { mergeQueue, type MergeTrackJobData } from "@/lib/queue";
 import { mergeTracks } from "./mergeTracks";
 import prisma from "@/utils/prisma.util";
 
-export const processMerge = async ({ a, b }: MergeJobData) => {
+export const processTrackMerge = async ({ a, b }: MergeTrackJobData) => {
   const existing = await prisma.track.findMany({
     where: { id: { in: [a, b] } },
     select: { id: true },
@@ -30,13 +30,13 @@ export const processMerge = async ({ a, b }: MergeJobData) => {
   );
 };
 
-export const enqueueMerges = async (trackId: string, others: string[]) => {
+export const enqueueTrackMerges = async (trackId: string, others: string[]) => {
   if (others.length === 0) return;
   await mergeQueue.addBulk(
     others.map((other) => {
       const [a, b] = trackId < other ? [trackId, other] : [other, trackId];
       return {
-        name: "merge",
+        name: "merge-tracks",
         data: { a, b },
         opts: { jobId: `merge-${a}-${b}` },
       };

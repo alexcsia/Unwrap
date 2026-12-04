@@ -1,17 +1,27 @@
 import { Worker } from "bullmq";
 import { redisConnection } from "@/lib/redis";
 import { mergeQueue } from "@/lib/queue";
-import { processMerge } from "./processor";
+import { processTrackMerge } from "./processor";
+import { processArtistMerge } from "./mergeArtists";
 
 export const mergeWorker = new Worker(
   mergeQueue.name,
 
   async (job) => {
-    try {
-      return processMerge(job.data);
-    } catch (err) {
-      console.log(err);
-      throw err;
+    if (job.name === "merge-tracks") {
+      try {
+        return processTrackMerge(job.data);
+      } catch (err) {
+        console.log(err);
+        throw err;
+      }
+    } else if (job.name === "merge-artists") {
+      try {
+        return processArtistMerge(job.data);
+      } catch (err) {
+        console.log(err);
+        throw err;
+      }
     }
   },
 
