@@ -16,9 +16,10 @@ export class MusicBrainzNotFoundError extends UnrecoverableError {
 export class MusicBrainzRateLimitError extends Error {
   constructor(
     public readonly retryAfterMs: number,
-    url: string,
+    public readonly url: string,
   ) {
     super(`MusicBrainz rate limited: ${url}`);
+    this.name = "MusicBrainzRateLimitError";
   }
 }
 
@@ -100,10 +101,10 @@ export const mbFetch = async (
   deps: MusicBrainzEnrichmentDeps,
 ): Promise<any> => {
   const startedAt = Date.now();
-
   console.log(
     `[MB request] ${new Date().toISOString()} pid=${process.pid} url=${url}`,
   );
+
   const res = await deps.fetch(url, {
     headers: {
       "User-Agent": deps.MUSICBRAINZ_USER_AGENT,
@@ -115,25 +116,28 @@ export const mbFetch = async (
     `[MB response] status=${res.status} elapsed=${Date.now() - startedAt}ms url=${url}`,
   );
 
-  if (res.status === 503) {
-    const retryAfterSec = Number(res.headers.get("Retry-After"));
-    const retryAfterMs =
-      Number.isFinite(retryAfterSec) && retryAfterSec > 0
-        ? retryAfterSec * 1000
-        : 10_000;
-    throw new MusicBrainzRateLimitError(retryAfterMs, url);
+  if (res.status === 503 || res.status === 429) {
+    const retryAfter = res.headers.get("Retry-After");
+    const reset = res.headers.get("x-ratelimit-reset");
+
+    let waitMs = 1_000;
+    const ra = retryAfter?.trim() ? Number(retryAfter) : NaN;
+    const rs = reset?.trim() ? Number(reset) : NaN;
+
+    if (Number.isFinite(ra)) waitMs = Math.max(waitMs, ra * 1000);
+    if (Number.isFinite(rs)) waitMs = Math.max(waitMs, rs * 1000 - Date.now());
+
+    throw new MusicBrainzRateLimitError(waitMs, url);
   }
 
-  if (res.status === 404) {
-    throw new MusicBrainzNotFoundError(url);
-  }
+  if (res.status === 404) throw new MusicBrainzNotFoundError(url);
 
-  if (res.status >= 400 && res.status < 500 && res.status !== 429) {
-    console.log("res", res);
+  if (res.status >= 400 && res.status < 500) {
     throw new UnrecoverableError(
-      `MB client error ${res.status} — not retrying`,
+      `MusicBrainz client error ${res.status} — not retrying`,
     );
   }
+
   if (!res.ok) {
     throw new Error(`MusicBrainz request failed: ${res.status}`);
   }
