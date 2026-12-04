@@ -1,9 +1,13 @@
 import { Worker } from "bullmq";
-import { redisConnection } from "@/lib/redis";
+import { redisCache, redisConnection } from "@/lib/redis";
 import { musicBrainzQueue } from "@/lib/queue";
 import { MBProcessor, MusicBrainzRateLimitError } from "./processor";
 
 const processor = MBProcessor();
+
+const HITS_KEY = "mb:ratelimit:hits";
+const BASE_PAUSE_MS = 10_000;
+const MAX_PAUSE_MS = 5 * 60_000;
 
 export const musicBrainzWorker = new Worker(
   musicBrainzQueue.name,
@@ -13,7 +17,18 @@ export const musicBrainzWorker = new Worker(
       return await processor(job);
     } catch (err) {
       if (err instanceof MusicBrainzRateLimitError) {
-        await musicBrainzQueue.rateLimit(err.retryAfterMs);
+        const hits = await redisCache.incr(HITS_KEY);
+        if (hits === 1) {
+          await redisCache.expire(HITS_KEY, 10 * 60);
+        }
+        const pauseMs = Math.min(
+          Math.max(
+            err.retryAfterMs,
+            BASE_PAUSE_MS * 2 ** Math.min(hits - 1, 5),
+          ),
+          MAX_PAUSE_MS,
+        );
+        await musicBrainzQueue.rateLimit(pauseMs);
         throw Worker.RateLimitError();
       }
       throw err;
@@ -25,7 +40,7 @@ export const musicBrainzWorker = new Worker(
     concurrency: 1,
     limiter: {
       max: 1,
-      duration: 1_100,
+      duration: 1_500,
     },
     lockDuration: 60_000,
   },

@@ -117,7 +117,7 @@ export const mbFetch = async (
   );
 
   if (res.status === 503 || res.status === 429) {
-    const retryAfter = res.headers.get("Retry-After");
+    const retryAfter = res.headers.get("retry-after");
     const reset = res.headers.get("x-ratelimit-reset");
 
     let waitMs = 1_000;
