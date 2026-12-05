@@ -1,11 +1,14 @@
 import { Worker } from "bullmq";
 import prisma from "@/utils/prisma.util";
 import { redisConnection } from "@/lib/redis";
-import { sweepQueue } from "@/lib/queue";
+import { maintenanceQueue } from "@/lib/queue";
 import { enqueueTrackMerges } from "../merger/processor";
 import { fuzzyMatchDuration } from "../lastfmEnrichment/processor";
 import { updateTrackWithDuration } from "@/models/track";
 import { enqueueArtistsMerge } from "../merger/mergeArtists";
+import { processTrackMerge } from "../merger/processor";
+import { processArtistMerge } from "../merger/mergeArtists";
+import { dedupeUserHistory } from "../dedupeAndEnrich/dedupe";
 
 let REPEAT;
 const NODE_ENV = process.env.NODE_ENV;
@@ -84,7 +87,7 @@ export const enrichMissingDurationTracks = async () => {
 
   for (const track of tracks) {
     const seconds = await fuzzyMatchDuration(track);
-    if (!seconds) return;
+    if (!seconds) continue;
     const updated = await updateTrackWithDuration(track.id, seconds);
   }
 };
@@ -155,27 +158,47 @@ export const runDuplicateArtistSweep = async () => {
   } while (cursor !== null);
 };
 
-export const sweepWorker = new Worker(
-  sweepQueue.name,
-  async () => {
-    await enrichMissingDurationTracks();
-    await enqueueNameMatchedMerges();
-    await runDuplicateArtistSweep();
+export const maintenanceWorker = new Worker(
+  maintenanceQueue.name,
+  async (job) => {
+    switch (job.name) {
+      case "merge-tracks":
+        return processTrackMerge(job.data);
+      case "merge-artists":
+        return processArtistMerge(job.data);
+      case "dedupe-history":
+        return dedupeUserHistory(job.data.userId);
+      case "sweep":
+        await enrichMissingDurationTracks();
+        await enqueueNameMatchedMerges();
+        await runDuplicateArtistSweep();
+        return;
+      default:
+        throw new Error(`Unknown maintenance job: ${job.name}`);
+    }
   },
-  { connection: redisConnection, concurrency: 1 },
+  {
+    concurrency: 1,
+    connection: redisConnection,
+    drainDelay: 30,
+    stalledInterval: 300_000,
+    lockDuration: 120_000,
+  },
 );
 
-sweepWorker.on("failed", (job, err) =>
-  console.error(`[sweep] job ${job?.id} failed: ${err.message}`),
+maintenanceWorker.on("failed", (job, err) =>
+  console.error(`[maintenance] job ${job?.id} failed: ${err.message}`),
 );
-sweepWorker.on("error", (err) => console.error("[sweep] worker error", err));
+maintenanceWorker.on("error", (err) =>
+  console.error("[maintenance] worker error", err),
+);
 
 if (NODE_ENV !== "production") REPEAT = 0.5 * 60 * 1000;
 else REPEAT = 30 * 60 * 1000;
 
 export const scheduleTrackSweep = () =>
-  sweepQueue.upsertJobScheduler(
-    "name-match-sweep",
+  maintenanceQueue.upsertJobScheduler(
+    "sweep",
     { every: REPEAT },
     { name: "sweep" },
   );

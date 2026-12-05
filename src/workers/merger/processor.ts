@@ -1,4 +1,4 @@
-import { mergeQueue, type MergeTrackJobData } from "@/lib/queue";
+import { maintenanceQueue, type MergeTrackJobData } from "@/lib/queue";
 import { mergeTracks } from "./mergeTracks";
 import prisma from "@/utils/prisma.util";
 
@@ -32,7 +32,7 @@ export const processTrackMerge = async ({ a, b }: MergeTrackJobData) => {
 
 export const enqueueTrackMerges = async (trackId: string, others: string[]) => {
   if (others.length === 0) return;
-  await mergeQueue.addBulk(
+  await maintenanceQueue.addBulk(
     others.map((other) => {
       const [a, b] = trackId < other ? [trackId, other] : [other, trackId];
       return {

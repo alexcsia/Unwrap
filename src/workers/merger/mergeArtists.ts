@@ -1,4 +1,4 @@
-import { mergeQueue, type MergeArtistJobData } from "@/lib/queue";
+import { maintenanceQueue, type MergeArtistJobData } from "@/lib/queue";
 import prisma from "@/utils/prisma.util";
 
 export const processArtistMerge = async ({
@@ -76,7 +76,7 @@ export const enqueueArtistsMerge = async (
     artistNames,
     otherArtistNames,
   );
-  await mergeQueue.addBulk([
+  await maintenanceQueue.addBulk([
     {
       name: "merge-artists",
       data: { artistNames, otherArtistNames },

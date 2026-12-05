@@ -7,7 +7,7 @@ import prisma from "@/utils/prisma.util";
 import type { SpotifyConnection } from "@/models/connectedPlatforms/types";
 import { IdentifierType } from "@prisma/client";
 import { Prisma } from "@prisma/client";
-import { enqueueDedupe } from "../dedupeAndEnrich/dedupe.worker";
+import { enqueueDedupe } from "../dedupeAndEnrich/dedupe";
 
 export type SpotifyPollerDeps = {
   fetchRecentTracks: typeof fetchRecentTracks;

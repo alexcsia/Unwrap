@@ -9,8 +9,7 @@ import type { lastfmPollerDeps, LastFmTrack } from "./types";
 import { toLastfmTrack } from "./utils";
 import { getUserRecentTracks } from "@/platforms/lastfm/getUserRecent";
 import { Prisma } from "@prisma/client";
-import { enqueueDedupe } from "@/workers/dedupeAndEnrich/dedupe.worker";
-import fs from "node:fs/promises";
+import { enqueueDedupe } from "@/workers/dedupeAndEnrich/dedupe";
 
 const defaultPollerDeps: lastfmPollerDeps = {
   cache: {
@@ -157,7 +156,12 @@ export const createLastfmPoller = (
 
       const latestPlayedAt = tracks[0]?.playedAt;
       if (latestPlayedAt) {
-        await deps.cache.set(cursorKey, latestPlayedAt, "EX", CURSOR_TTL);
+        await deps.cache.set(
+          cursorKey,
+          latestPlayedAt + 1000,
+          "EX",
+          CURSOR_TTL,
+        );
       }
     } finally {
       await deps.cache.del(lockKey).catch(console.error);
