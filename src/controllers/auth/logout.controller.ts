@@ -21,19 +21,27 @@ export const logoutController = async (req: Request, res: Response) => {
       "User session not found or expired",
     );
   }
+
   await logoutUser(userId);
 
-  res.clearCookie("refreshToken", {
+  const isProduction = process.env.NODE_ENV === "production";
+
+  const cookieOptions = {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
-    path: "/api/auth/refresh",
+    secure: isProduction,
+    sameSite: isProduction ? ("none" as const) : ("lax" as const),
+  };
+
+  res.clearCookie(isProduction ? "__Secure-refresh" : "refresh", {
+    ...cookieOptions,
+    path: "/auth/refresh",
+    maxAge: 7 * 24 * 60 * 60 * 1000,
   });
-  res.clearCookie("accessToken", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
+
+  res.clearCookie(isProduction ? "__Host-session" : "session", {
+    ...cookieOptions,
     path: "/",
+    maxAge: 15 * 60 * 1000,
   });
   res.status(200).json({ message: "Successfully logged out" });
 };

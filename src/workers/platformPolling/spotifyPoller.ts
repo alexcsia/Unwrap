@@ -7,8 +7,7 @@ import prisma from "@/utils/prisma.util";
 import type { SpotifyConnection } from "@/models/connectedPlatforms/types";
 import { IdentifierType } from "@prisma/client";
 import { Prisma } from "@prisma/client";
-import { enqueueDedupe } from "../dedupeAndEnrich/dedupe.worker";
-import fs from "node:fs/promises";
+import { enqueueDedupe } from "../dedupeAndEnrich/dedupe";
 
 export type SpotifyPollerDeps = {
   fetchRecentTracks: typeof fetchRecentTracks;
@@ -117,6 +116,20 @@ export const createSpotifyPoller = (deps = defaultPollerDeps) =>
       );
 
       await enqueueDedupe(connection.userId);
+
+      if (tracks.length > 0) {
+        const latestTrack = tracks.reduce((latest, current) =>
+          current.playedAt.getTime() > latest.playedAt.getTime()
+            ? current
+            : latest,
+        );
+
+        const nextCursorMs =
+          latestTrack.playedAt.getTime() + latestTrack.durationMs;
+
+        await deps.cache.set(cursorKey, String(nextCursorMs));
+        console.log("WROTE cursor:", cursorKey, "->", nextCursorMs);
+      }
     } catch (err: any) {
       console.log(err);
     }

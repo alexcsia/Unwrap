@@ -62,7 +62,7 @@ export const createSpotifyUtils = (deps: SpotifyUtilsDeps = defaultDeps) => {
       const spotifyApi = deps.createClient(user);
       const recentTracks = await spotifyApi.player.getRecentlyPlayedTracks(
         50,
-        cursor ? ({ after: Number(cursor) } as any) : undefined,
+        cursor ? { timestamp: Number(cursor), type: "after" } : undefined,
       );
       return recentTracks.items.map((item: any) => ({
         userId: user.userId,

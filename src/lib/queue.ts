@@ -34,17 +34,24 @@ export const lastfmQueue = new Queue("lastfm", {
   connection: redisConnection,
 });
 
-export type MergeJobData = { a: string; b: string };
+export type MergeTrackJobData = { a: string; b: string };
+export type MergeArtistJobData = {
+  artistNames: string[];
+  otherArtistNames: string[];
+};
 
-export const mergeQueue = new Queue<MergeJobData>("track-merge", {
-  connection: redisConnection,
-  defaultJobOptions: {
-    attempts: 3,
-    backoff: { type: "exponential", delay: 5_000 },
-    removeOnComplete: { count: 100 },
-    removeOnFail: { count: 500 },
+export const mergeQueue = new Queue<MergeTrackJobData | MergeArtistJobData>(
+  "merger",
+  {
+    connection: redisConnection,
+    defaultJobOptions: {
+      attempts: 3,
+      backoff: { type: "exponential", delay: 5_000 },
+      removeOnComplete: { count: 100 },
+      removeOnFail: { count: 500 },
+    },
   },
-});
+);
 
 export const sweepQueue = new Queue("track-sweep", {
   connection: redisConnection,

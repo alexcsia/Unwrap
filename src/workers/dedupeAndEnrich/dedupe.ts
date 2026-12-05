@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import prisma from "@/utils/prisma.util";
+import { maintenanceQueue } from "@/lib/queue";
 
 type Db = Prisma.TransactionClient;
 
@@ -81,3 +82,14 @@ export const dedupeUserHistory = async (userId: string): Promise<number> => {
 
   return removed;
 };
+
+export const enqueueDedupe = (userId: string) =>
+  maintenanceQueue.add(
+    "dedupe-history",
+    { userId },
+    {
+      jobId: `dedupe-${userId}`,
+      removeOnComplete: true,
+      removeOnFail: { age: 3600 },
+    },
+  );

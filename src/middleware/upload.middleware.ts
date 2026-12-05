@@ -18,7 +18,11 @@ export const validateZipUpload = (
     if (req.file) {
       fs.unlinkSync(req.file.path);
     }
-    throw new ApiError(400, "INVALID_UPLOAD", "File uploaded is invalid");
+
+    const message =
+      result.error.issues[0]?.message ?? "File uploaded is invalid";
+
+    throw new ApiError(400, "INVALID_UPLOAD", message);
   }
 
   next();
