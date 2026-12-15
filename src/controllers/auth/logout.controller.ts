@@ -31,17 +31,14 @@ export const logoutController = async (req: Request, res: Response) => {
     secure: isProduction,
     sameSite: isProduction ? ("none" as const) : ("lax" as const),
   };
-
   res.clearCookie(isProduction ? "__Secure-refresh" : "refresh", {
     ...cookieOptions,
     path: "/auth/refresh",
-    maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 
   res.clearCookie(isProduction ? "__Host-session" : "session", {
     ...cookieOptions,
     path: "/",
-    maxAge: 15 * 60 * 1000,
   });
   res.status(200).json({ message: "Successfully logged out" });
 };
