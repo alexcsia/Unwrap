@@ -17,7 +17,7 @@ router.post(
   validateRequest(createUserSchema, "body"),
   createUserController,
 );
-router.delete("/delete", generalLimiter, checkAuth, deleteUserController);
+router.delete("/user", generalLimiter, checkAuth, deleteUserController);
 router.get(
   "/user/profile",
   generalLimiter,

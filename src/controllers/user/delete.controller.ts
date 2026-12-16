@@ -2,11 +2,6 @@ import { deleteUserService } from "@/services/user/deleteUser.service";
 import type { Request, Response, NextFunction } from "express";
 import { ApiError } from "@/errors/ApiError";
 
-// when a user is deleted:
-// delete their history
-// delete tokens for streaming platforms
-// delete internal tokens
-
 export const deleteUserController = async (
   req: Request,
   res: Response,
