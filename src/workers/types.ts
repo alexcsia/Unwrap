@@ -1,10 +1,28 @@
 import type { Platform } from "@/models/connectedPlatforms/types";
 
-export interface HistoryIngestionJobData {
+export type ImportUploadJobData = { uploadId: string };
+
+export type IngestEntry = {
+  spotify_track_uri: string;
+  platformName: Platform;
+  master_metadata_track_name: string;
+  master_metadata_album_album_name: string;
+  ms_played: number; // duration played can be less than full song
+  source: string;
+  isrc?: string | null;
+  metadata?: Record<string, unknown> | null;
+  ts: string;
+  uploadedAt?: string | null;
+  master_metadata_album_artist_name: string;
+};
+
+export type IngestBatchJobData = {
   userId: string;
-  entry: UploadData;
   platform: Platform;
-}
+  entries: IngestEntry[];
+};
+
+export type HistoryJobData = ImportUploadJobData | IngestBatchJobData;
 
 export interface DeleteUserJobData {
   userId: string;

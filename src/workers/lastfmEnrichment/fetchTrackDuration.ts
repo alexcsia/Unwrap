@@ -1,6 +1,7 @@
 import type { lastfmEnrichmentDeps } from "./processor";
 import type { lastfmEnrichmentRes } from "../platformPolling/lastfm/types";
 import { Prisma } from "@prisma/client";
+import { lastfmFetch } from "../shared/lastfmFetch";
 
 export type TrackWithRelations = Prisma.TrackGetPayload<{
   include: {
@@ -20,9 +21,11 @@ export const getLastfmTrackDuration = async (
   )?.value;
 
   if (mbidIdentifier !== undefined) {
-    const res =
-      await fetch(`https://ws.audioscrobbler.com/2.0/?method=track.getInfo&api_key=${deps.LASTFM_API_KEY}
-      &mbid=${mbidIdentifier}&format=json`);
+    const res = await lastfmFetch(
+      fetch,
+      `https://ws.audioscrobbler.com/2.0/?method=track.getInfo&api_key=${deps.LASTFM_API_KEY}
+      &mbid=${mbidIdentifier}&format=json`,
+    );
 
     const data = await res.json();
 
@@ -30,7 +33,8 @@ export const getLastfmTrackDuration = async (
   } else {
     const artistsName = track.artists[0]?.name;
 
-    const res = await fetch(
+    const res = await lastfmFetch(
+      fetch,
       `https://ws.audioscrobbler.com/2.0/?method=track.getInfo&api_key=${deps.LASTFM_API_KEY}&artist=${encodeURIComponent(artistsName!)}&track=${encodeURIComponent(track.trackName)}&format=json`,
     );
 

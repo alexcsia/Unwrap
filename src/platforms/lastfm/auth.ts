@@ -3,6 +3,7 @@ import { ApiError } from "@/errors/ApiError";
 import prisma from "@/utils/prisma.util";
 import { pollQueue } from "@/lib/queue";
 import { disconnectUser } from "@/models/connectedPlatforms";
+import { lastfmFetch } from "@/workers/shared/lastfmFetch";
 
 export const initiateOAuth = async (
   res: Response,
@@ -36,8 +37,7 @@ export const handleLastfmCallback = async (
     { userId: userId, platform: "lastfm" },
     {
       repeat: { every: intervalMs },
-      jobId: `poll:${userId}:lastfm`, // deduplicates, safe to call on reconnect
-      // delay: Math.floor(Math.random() * 30 * 60 * 1000), // random offset within 30 min window
+      jobId: `poll:${userId}:lastfm`,
       removeOnComplete: true,
       removeOnFail: { count: 100 },
     },
@@ -88,7 +88,8 @@ export const createLastfmUserSession = async (token: string) => {
   hasher.update(sigString);
   const api_sig = hasher.digest("hex").toLowerCase();
 
-  const res = await fetch(
+  const res = await lastfmFetch(
+    fetch,
     `https://ws.audioscrobbler.com/2.0/?method=auth.getSession&token=${token}&api_key=${API_KEY}&api_sig=${api_sig}&format=json`,
     {
       headers: {

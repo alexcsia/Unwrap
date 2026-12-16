@@ -9,6 +9,7 @@ import { pollQueue } from "@/lib/queue";
 import type { TokenExchangeResult } from "../types";
 import type { Response, Request } from "express";
 import { consumeOAuthState, createOAuthState } from "../shared/auth";
+import { spotifyFetch } from "@/workers/shared/spotifyFetch";
 
 const NODE_ENV = process.env.NODE_ENV;
 let REPEAT;
@@ -52,29 +53,31 @@ export const exchangeSpotifyCode = async (
     redirect_uri,
   });
 
-  const response = await fetch("https://accounts.spotify.com/api/token", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Authorization: `Basic ${authHeader}`,
+  const response = await spotifyFetch(
+    fetch.bind(globalThis),
+    "https://accounts.spotify.com/api/token",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Authorization: `Basic ${authHeader}`,
+      },
+      body: params.toString(),
     },
-    body: params.toString(),
-  });
+  );
 
   if (!response.ok) {
-    const body = await response.text().catch((err) => console.log(err));
-
     throw new ApiError(
       502,
       "SPOTIFY_API_ERROR",
-      `Failed to exchange code for token: ${response.status}, ${body}`,
+      `Failed to exchange code for token: ${response.status}`,
     );
   }
 
   const data = await response.json();
   const { access_token, refresh_token, expires_in } = data;
 
-  if (!access_token || !expires_in) {
+  if (!access_token || !refresh_token || !expires_in) {
     throw new ApiError(
       502,
       "SPOTIFY_API_ERROR",
@@ -82,31 +85,21 @@ export const exchangeSpotifyCode = async (
     );
   }
 
-  const userResponse = await fetch("https://api.spotify.com/v1/me", {
-    headers: { Authorization: `Bearer ${access_token}` },
-  });
+  const userResponse = await spotifyFetch(
+    fetch.bind(globalThis),
+    "https://api.spotify.com/v1/me",
+    {
+      headers: {
+        Authorization: `Bearer ${access_token}`,
+      },
+    },
+  );
 
   if (!userResponse.ok) {
-    const status = userResponse.status;
-    const statusText = userResponse.statusText;
-
-    let errorDetail = "";
-    try {
-      errorDetail = await userResponse.text();
-    } catch (e) {
-      errorDetail = "Could not parse error body";
-    }
-
-    console.error("[spotify] profile fetch failed", {
-      status,
-      statusText,
-      errorDetail,
-    });
-
     throw new ApiError(
-      status || 502,
+      502,
       "SPOTIFY_API_ERROR",
-      `Spotify Profile Fetch Failed (${status}): ${statusText || "Unknown Error"}`,
+      `Spotify profile fetch failed: ${userResponse.status}`,
     );
   }
 
@@ -146,8 +139,7 @@ export const exchangeSpotifyCode = async (
     },
   });
 
-  if (NODE_ENV !== "production") REPEAT = 0.5 * 60 * 1000;
-  else REPEAT = 30 * 60 * 1000;
+  REPEAT = NODE_ENV !== "production" ? 0.5 * 60 * 1000 : 30 * 60 * 1000;
 
   await pollQueue.add(
     `poll:${userConnectedPlatform.userId}`,
@@ -184,7 +176,9 @@ export const refreshAccessToken = async (
 ): Promise<string> => {
   const tokenEndpoint = "https://accounts.spotify.com/api/token";
 
-  console.log("Refreshing Spotify access token for user:", user);
+  console.log("Refreshing Spotify access token", {
+    userId: user.userId,
+  });
 
   const authHeader = Buffer.from(
     `${process.env.SPOTIFY_CLIENT_ID}:${process.env.SPOTIFY_CLIENT_SECRET}`,
@@ -195,7 +189,7 @@ export const refreshAccessToken = async (
     refresh_token: user.refreshToken,
   });
 
-  const response = await fetch(tokenEndpoint, {
+  const response = await spotifyFetch(fetch.bind(globalThis), tokenEndpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -207,7 +201,11 @@ export const refreshAccessToken = async (
   if (!response.ok) {
     const errorBody = await response.text();
 
-    console.error("Spotify Refresh Error:", errorBody);
+    console.error("Spotify Refresh Error:", {
+      status: response.status,
+      body: errorBody,
+    });
+
     throw new ApiError(
       502,
       "SPOTIFY_API_ERROR",
@@ -220,6 +218,14 @@ export const refreshAccessToken = async (
   const newAccessToken = data.access_token;
   const newRefreshToken = data.refresh_token || user.refreshToken;
   const expiresIn = data.expires_in;
+
+  if (!newAccessToken || !expiresIn) {
+    throw new ApiError(
+      502,
+      "SPOTIFY_API_ERROR",
+      "Spotify refresh response missing required fields",
+    );
+  }
 
   await addConnection(user.userId, newAccessToken, newRefreshToken, expiresIn);
 

@@ -1,11 +1,11 @@
 import type { SpotifyConnection } from "@/models/connectedPlatforms/types";
 import { ApiError } from "@/errors/ApiError";
-import { SpotifyRateLimitError } from "@/errors/spotifyRateLimitError";
 import { recentTracksInput } from "./validators";
 import { refreshAccessToken as realRefresh } from "@/platforms/spotify/auth";
-import { getRateLimitWait as realGetRateLimitWait } from "@/lib/spotify/rateLimit";
 import { SpotifyApi } from "@spotify/web-api-ts-sdk";
 import z from "zod";
+import { redisCache } from "@/lib/redis";
+import { spotifyFetch } from "@/workers/shared/spotifyFetch";
 
 type RecentTracksInput = z.infer<typeof recentTracksInput>;
 
@@ -29,7 +29,6 @@ export type SpotifyUtilsDeps = {
     };
   };
   refreshAccessToken: (user: SpotifyConnection) => Promise<string>;
-  getRateLimitWait: () => Promise<number | null>;
   fetch: typeof fetch;
 };
 
@@ -42,7 +41,6 @@ const defaultDeps: SpotifyUtilsDeps = {
       refresh_token: user.refreshToken,
     }) as any,
   refreshAccessToken: realRefresh,
-  getRateLimitWait: realGetRateLimitWait,
   fetch: fetch.bind(globalThis),
 };
 
@@ -50,128 +48,205 @@ export const createSpotifyUtils = (deps: SpotifyUtilsDeps = defaultDeps) => {
   const fetchRecentTracks = async (
     user: SpotifyConnection,
     cursor?: string,
+    retried = false,
   ): Promise<RecentTracksInput[]> => {
-    const rateLimitWait = await deps.getRateLimitWait();
-    if (rateLimitWait !== null) {
-      throw new SpotifyRateLimitError(
-        Math.ceil(rateLimitWait / 1000).toString(),
-      );
-    }
+    const params = new URLSearchParams({ limit: "50" });
+    if (cursor) params.set("after", String(Number(cursor)));
 
-    try {
-      const spotifyApi = deps.createClient(user);
-      const recentTracks = await spotifyApi.player.getRecentlyPlayedTracks(
-        50,
-        cursor ? { timestamp: Number(cursor), type: "after" } : undefined,
-      );
-      return recentTracks.items.map((item: any) => ({
-        userId: user.userId,
-        platformTrackId: item.track.id,
-        platformName: "spotify",
-        playedAt: new Date(
-          new Date(item.played_at).getTime() - item.track.duration_ms,
-        ),
-        trackName: item.track.name,
-        albumName: item.track.album.name,
-        durationMs: item.track.duration_ms,
-        source: "get_recently_played",
-        metadata: null,
-        isrc: item.track.external_ids.isrc,
-        uploadedAt: new Date(),
-        artists: item.track.artists.map((artist: any) => ({
-          platformId: artist.id,
-          name: artist.name,
-        })),
-      }));
-    } catch (error: any) {
-      if (
-        error?.response?.status === 401 ||
-        error?.message?.includes("Bad or expired token")
-      ) {
-        const newAccessToken = await deps.refreshAccessToken(user);
-        return fetchRecentTracks(
-          { ...user, accessToken: newAccessToken },
-          cursor,
-        );
-      }
-
-      const status = error?.response?.status ?? error?.status;
-      if (status === 429) {
-        const retryAfter =
-          error?.response?.headers?.["retry-after"] ??
-          error?.headers?.["retry-after"];
-        throw new SpotifyRateLimitError(retryAfter);
-      }
-
-      throw new ApiError(
-        502,
-        "SPOTIFY_API_ERROR",
-        `Failed to fetch Spotify listening history: ${error}`,
-      );
-    }
-  };
-
-  const getSpotifyArtistIds = async (
-    trackUri: string,
-    connection: SpotifyConnection,
-  ): Promise<{ platformId: string; name: string }[]> => {
-    const trackId = trackUri.includes(":") ? trackUri.split(":")[2] : trackUri;
-
-    if (!trackId) {
-      throw new ApiError(
-        400,
-        "BAD_REQUEST",
-        `Invalid Spotify track URI: ${trackUri}`,
-      );
-    }
-
-    const response = await deps.fetch(
-      `https://api.spotify.com/v1/tracks/${trackId}`,
-      {
-        method: "GET",
-        headers: { Authorization: `Bearer ${connection.accessToken}` },
-      },
+    const response = await spotifyFetch(
+      deps.fetch,
+      `https://api.spotify.com/v1/me/player/recently-played?${params}`,
+      { headers: { Authorization: `Bearer ${user.accessToken}` } },
     );
 
-    if (response.status === 429) {
-      const retryAfter = response.headers.get("retry-after");
+    if (response.status === 401 && !retried) {
+      const newAccessToken = await deps.refreshAccessToken(user);
 
-      throw new SpotifyRateLimitError(retryAfter ?? undefined);
-    }
-
-    if (response.status === 401) {
-      console.log(
-        `[Spotify] Token expired for user ${connection.userId}, refreshing...`,
+      return fetchRecentTracks(
+        { ...user, accessToken: newAccessToken },
+        cursor,
+        true,
       );
-      const newAccessToken = await deps.refreshAccessToken(connection);
-
-      return getSpotifyArtistIds(trackUri, {
-        ...connection,
-        accessToken: newAccessToken,
-      });
     }
 
     if (!response.ok) {
-      const text = await response.text();
-      console.log(response.status);
       throw new ApiError(
         502,
         "SPOTIFY_API_ERROR",
-        `Spotify API failed: ${text}`,
+        `Failed to fetch Spotify listening history: ${response.status}`,
       );
     }
 
-    const body = await response.json();
+    const recentTracks = await response.json();
 
-    if (!body?.artists) {
-      console.warn(`[Spotify] No artist data found for track: ${trackId}`);
-      return [];
+    return recentTracks.items.map((item: any) => ({
+      userId: user.userId,
+      platformTrackId: item.track.id,
+      platformName: "spotify",
+      playedAt: new Date(
+        new Date(item.played_at).getTime() - item.track.duration_ms,
+      ),
+      trackName: item.track.name,
+      albumName: item.track.album.name,
+      durationMs: item.track.duration_ms,
+      source: "get_recently_played",
+      metadata: null,
+      isrc: item.track.external_ids?.isrc,
+      uploadedAt: new Date(),
+      artists: item.track.artists.map((artist: any) => ({
+        platformId: artist.id,
+        name: artist.name,
+      })),
+    }));
+  };
+
+  const SPOTIFY_TOKEN_CACHE_KEY = "spotify:client-token";
+  let tokenRequest: Promise<string> | null = null; // shares one in-flight request
+  const getClientToken = async (forceRefresh = false): Promise<string> => {
+    if (!forceRefresh) {
+      const cached = await redisCache.get(SPOTIFY_TOKEN_CACHE_KEY);
+      if (cached) return cached;
     }
 
-    return body.artists.map((artist: any) => ({
-      platformId: artist.id,
-      name: artist.name,
-    }));
+    tokenRequest ??= (async () => {
+      const clientId = process.env.SPOTIFY_CLIENT_ID;
+      const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
+
+      if (!clientId || !clientSecret) {
+        throw new ApiError(
+          500,
+          "DEFAULT",
+          "Missing Spotify client credentials",
+        );
+      }
+
+      const res = await spotifyFetch(
+        deps.fetch,
+        "https://accounts.spotify.com/api/token",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Basic ${Buffer.from(
+              `${clientId}:${clientSecret}`,
+            ).toString("base64")}`,
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: "grant_type=client_credentials",
+        },
+      );
+
+      if (!res.ok) {
+        throw new ApiError(
+          502,
+          "SPOTIFY_API_ERROR",
+          `Spotify token request failed: ${res.status}`,
+        );
+      }
+
+      const body = await res.json();
+
+      if (!body?.access_token) {
+        throw new ApiError(
+          502,
+          "SPOTIFY_API_ERROR",
+          "Spotify returned no token",
+        );
+      }
+
+      const ttl = Math.max(60, Number(body.expires_in ?? 3600) - 60);
+
+      await redisCache.set(
+        SPOTIFY_TOKEN_CACHE_KEY,
+        body.access_token,
+        "EX",
+        ttl,
+      );
+
+      return body.access_token as string;
+    })().finally(() => {
+      tokenRequest = null;
+    });
+
+    return tokenRequest;
+  };
+
+  const getSpotifyArtistIds = async (
+    trackIds: string[],
+  ): Promise<
+    {
+      trackId: string;
+      artists: { platformId: string; name: string }[];
+      isrc: string | null;
+    }[]
+  > => {
+    const uniqueTrackIds = [...new Set(trackIds)].filter(Boolean);
+
+    if (uniqueTrackIds.length === 0) return [];
+
+    const results: {
+      trackId: string;
+      artists: { platformId: string; name: string }[];
+      isrc: string | null;
+    }[] = [];
+
+    for (let i = 0; i < uniqueTrackIds.length; i += 50) {
+      const batch = uniqueTrackIds.slice(i, i + 50);
+
+      let token = await getClientToken();
+
+      let response = await spotifyFetch(
+        deps.fetch,
+        `https://api.spotify.com/v1/tracks?ids=${batch.join(",")}`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        },
+      );
+
+      if (response.status === 401) {
+        token = await getClientToken(true);
+
+        response = await spotifyFetch(
+          deps.fetch,
+          `https://api.spotify.com/v1/tracks?ids=${batch.join(",")}`,
+          {
+            method: "GET",
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          },
+        );
+      }
+
+      if (!response.ok) {
+        const text = await response.text();
+
+        throw new ApiError(
+          502,
+          "SPOTIFY_API_ERROR",
+          `Spotify API failed: ${text}`,
+        );
+      }
+
+      const body = await response.json();
+
+      for (const track of body?.tracks ?? []) {
+        if (!track) continue;
+
+        results.push({
+          trackId: track.id,
+          artists: (track.artists ?? []).map((artist: any) => ({
+            platformId: artist.id,
+            name: artist.name,
+          })),
+          isrc: track.external_ids?.isrc ?? null,
+        });
+      }
+    }
+
+    return results;
   };
 
   return { fetchRecentTracks, getSpotifyArtistIds };
