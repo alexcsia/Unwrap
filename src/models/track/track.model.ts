@@ -11,85 +11,91 @@ import type {
 export const findOrCreateTrack = async (
   track: SpotifyTrackDTO,
   platformName: string,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
 ): Promise<Track> => {
-  try {
-    const existingPlatformTrack = await prisma.platformTrack.findUnique({
-      where: {
-        platformName_platformTrackId: {
-          platformName,
-          platformTrackId: track.platformTrackId,
-        },
+  const existingPlatformTrack = await db.platformTrack.findUnique({
+    where: {
+      platformName_platformTrackId: {
+        platformName,
+        platformTrackId: track.platformTrackId,
       },
-      include: {
-        track: true,
+    },
+    include: {
+      track: true,
+    },
+  });
+
+  if (existingPlatformTrack) {
+    return existingPlatformTrack.track;
+  }
+
+  if (track.isrc) {
+    const existingTrack = await db.track.findFirst({
+      where: {
+        identifiers: {
+          some: { type: "ISRC", value: track.isrc },
+        },
       },
     });
 
-    if (existingPlatformTrack) {
-      return existingPlatformTrack.track;
-    }
-
-    if (track.isrc) {
-      const existingTrack = await prisma.track.findFirst({
-        where: {
-          identifiers: {
-            some: { type: "ISRC", value: track.isrc },
-          },
-        },
-      });
-
-      if (existingTrack) {
-        await prisma.platformTrack.create({
+    if (existingTrack) {
+      return db.platformTrack
+        .create({
           data: {
             trackId: existingTrack.id,
             platformName,
             platformTrackId: track.platformTrackId,
           },
-        });
-
-        return existingTrack;
-      }
+        })
+        .then(() => existingTrack);
     }
-
-    const newTrack = await prisma.track.create({
-      data: {
-        trackName: track.trackName,
-        albumName: track.albumName,
-        durationMs: track.durationMs,
-        metadata: {},
-        isrc: track.isrc,
-        platformTracks: {
-          create: {
-            platformName,
-            platformTrackId: track.platformTrackId,
-          },
-        },
-      },
-    });
-
-    return newTrack;
-  } catch (error: any) {
-    if (error.code === "P2002") {
-      return findOrCreateTrack(track, platformName);
-    }
-    throw error;
   }
-};
 
-export const connectArtistsAndTrack = async (
-  savedTrackEntry: Track,
-  savedArtistEntry: Artist[],
-) => {
-  await prisma.track.update({
-    where: { id: savedTrackEntry!.id },
+  return db.track.create({
     data: {
-      artists: {
-        connect: savedArtistEntry.map((a) => ({ id: a.id })),
+      trackName: track.trackName,
+      albumName: track.albumName,
+      durationMs: track.durationMs,
+      metadata: {},
+      identifiers: track.isrc
+        ? {
+            create: {
+              type: "ISRC",
+              value: track.isrc,
+              source: platformName,
+            },
+          }
+        : undefined,
+      platformTracks: {
+        create: {
+          platformName,
+          platformTrackId: track.platformTrackId,
+        },
       },
     },
   });
 };
 
+export const connectArtistsAndTrack = async (
+  savedTrackEntry: Track,
+  savedArtistEntry: Artist[],
+  db: Prisma.TransactionClient | typeof prisma = prisma,
+) => {
+  if (savedArtistEntry.length === 0) return;
+
+  await db.track.update({
+    where: {
+      id: savedTrackEntry.id,
+    },
+    data: {
+      artists: {
+        connect: savedArtistEntry.map((artist) => ({
+          id: artist.id,
+        })),
+      },
+    },
+  });
+};
 export const findTopTracks = ({
   userId,
   start,
@@ -100,7 +106,7 @@ export const findTopTracks = ({
   offset,
 }: FindTopTracksParams): Promise<TopTrackRow[]> =>
   prisma.$queryRaw<TopTrackRow[]>`
-    SELECT 
+    SELECT
       t.id AS "trackId",
       t."trackName",
       t."albumName",
@@ -117,7 +123,7 @@ export const findTopTracks = ({
       AND lh."playedAt" < ${end}
       ${
         excludedTrackIds.length
-          ? Prisma.sql`AND t.id NOT IN (${Prisma.join(excludedTrackIds)})`
+          ? Prisma.sql`AND t.id <> ALL(${excludedTrackIds}::text[])`
           : Prisma.empty
       }
       ${
@@ -126,9 +132,9 @@ export const findTopTracks = ({
             AND NOT EXISTS (
               SELECT 1
               FROM "_TrackArtists" ta2
-              JOIN "Artist" a2 ON a2.id = ta2."B"
-              WHERE ta2."A" = t.id
-                AND a2.id = ANY(${excludedArtistIds}::uuid[])
+              JOIN "Artist" a2 ON a2.id = ta2."A"
+              WHERE ta2."B" = t.id
+                AND a2.id = ANY(${excludedArtistIds}::text[])
             )
           `
           : Prisma.empty

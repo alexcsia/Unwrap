@@ -1,8 +1,16 @@
 import { Queue } from "bullmq";
 import { redisConnection } from "./redis";
 
-export const historyQueue = new Queue("history-ingestion", {
+import type { HistoryJobData } from "@/workers/types";
+
+export const historyQueue = new Queue<HistoryJobData>("history-ingestion", {
   connection: redisConnection,
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: { type: "exponential", delay: 5_000 },
+    removeOnComplete: { count: 100 },
+    removeOnFail: { count: 500 },
+  },
 });
 export const deleteQueue = new Queue("delete-user", {
   connection: redisConnection,
@@ -40,31 +48,12 @@ export type MergeArtistJobData = {
   otherArtistNames: string[];
 };
 
-export const mergeQueue = new Queue<MergeTrackJobData | MergeArtistJobData>(
-  "merger",
-  {
-    connection: redisConnection,
-    defaultJobOptions: {
-      attempts: 3,
-      backoff: { type: "exponential", delay: 5_000 },
-      removeOnComplete: { count: 100 },
-      removeOnFail: { count: 500 },
-    },
-  },
-);
-
-export const sweepQueue = new Queue("track-sweep", {
+export const maintenanceQueue = new Queue("maintenance", {
   connection: redisConnection,
   defaultJobOptions: {
-    removeOnComplete: { count: 20 },
-    removeOnFail: { count: 50 },
-  },
-});
-
-export const dedupeQueue = new Queue("dedupe-history", {
-  connection: redisConnection,
-  defaultJobOptions: {
-    removeOnComplete: { count: 20 },
-    removeOnFail: { count: 50 },
+    removeOnComplete: { age: 3600 },
+    removeOnFail: { age: 24 * 3600 },
+    attempts: 3,
+    backoff: { type: "exponential", delay: 5_000 },
   },
 });

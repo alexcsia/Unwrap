@@ -2,49 +2,46 @@ import type { Artist } from "@prisma/client";
 import prisma from "@/utils/prisma.util";
 import type { ArtistInput, FindTopArtistsParams, TopArtistRow } from "./types";
 import type { FindOrCreateArtistInput } from "./types";
+import { Prisma } from "@prisma/client";
 
 export const findOrCreateArtist = async (
   artists: ArtistInput[],
   platform: string,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
 ): Promise<Artist[]> => {
-  try {
-    const results = await Promise.all(
-      artists.map(async (artist) => {
-        const existing = await prisma.platformArtist.findUnique({
-          where: {
-            platformArtistId_platformName: {
+  return Promise.all(
+    artists.map(async (artist) => {
+      const existing = await db.platformArtist.findUnique({
+        where: {
+          platformArtistId_platformName: {
+            platformName: platform,
+            platformArtistId: artist.platformId,
+          },
+        },
+        include: {
+          artist: true,
+        },
+      });
+
+      if (existing) {
+        return existing.artist;
+      }
+
+      return db.artist.create({
+        data: {
+          name: artist.name,
+          imageUrl: artist.imageUrl,
+          genres: artist.genres,
+          platformArtists: {
+            create: {
               platformName: platform,
               platformArtistId: artist.platformId,
             },
           },
-          include: { artist: true },
-        });
-
-        if (existing) return existing.artist;
-
-        return prisma.artist.create({
-          data: {
-            name: artist.name,
-            imageUrl: artist.imageUrl,
-            genres: artist.genres,
-            platformArtists: {
-              create: {
-                platformName: platform,
-                platformArtistId: artist.platformId,
-              },
-            },
-          },
-        });
-      }),
-    );
-
-    return results;
-  } catch (error: any) {
-    if (error.code === "P2002") {
-      return findOrCreateArtist(artists, platform);
-    }
-    throw error;
-  }
+        },
+      });
+    }),
+  );
 };
 
 export const createArtist = async (artist: FindOrCreateArtistInput) => {
