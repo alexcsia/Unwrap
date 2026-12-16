@@ -53,3 +53,15 @@ export const updateUser = async (
     data,
   });
 };
+
+export const changeUserPassword = async (
+  newPassword: string,
+  userId: string,
+) => {
+  await prisma.user.update({
+    where: { id: userId },
+    data: {
+      passwordHash: newPassword,
+    },
+  });
+};
