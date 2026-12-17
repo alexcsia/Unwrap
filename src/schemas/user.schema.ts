@@ -21,3 +21,16 @@ export const patchUserProfile = z.object({
     .max(30)
     .regex(/^[a-zA-Z0-9]+$/, "Username can only contain letters and numbers"),
 });
+
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Current password is required"),
+    newPassword: z
+      .string()
+      .min(8, "Password must be at least 8 characters")
+      .max(72, "Password must not exceed 72 characters"),
+  })
+  .refine((data) => data.currentPassword !== data.newPassword, {
+    message: "New password must be different from current password",
+    path: ["newPassword"],
+  });

@@ -6,9 +6,10 @@ import express from "express";
 import { authLimiter } from "@/middleware/rateLimit.middleware";
 import { connectPlatformController } from "@/controllers/auth/connectPlatform.controller";
 import { validateRequest } from "@/middleware/validateRequest.middleware";
-import { loginSchema } from "@/schemas";
+import { changePasswordSchema, loginSchema } from "@/schemas";
 import { validatePlatform } from "@/middleware/platform.middleware";
 import { platformCallbackController } from "@/controllers/auth/platformCallback.controller";
+import { changePasswordController } from "@/controllers/user/changePassword.controller";
 
 const router = express.Router();
 
@@ -27,5 +28,12 @@ router.get("/refresh", refreshController);
 router.post("/login", validateRequest(loginSchema, "body"), loginController);
 
 router.get("/logout", checkAuth, logoutController);
+
+router.patch(
+  "/change-password",
+  checkAuth,
+  validateRequest(changePasswordSchema, "body"),
+  changePasswordController,
+);
 
 export default router;

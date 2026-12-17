@@ -2,10 +2,6 @@ import prisma from "@/utils/prisma.util";
 import { deleteQueue } from "@/lib/queue";
 
 export const deleteUserService = async (userId: string) => {
-  //batch delete listening history in a queue
-  //so that the huge cascade of user on the listening history doesnt lock the db
-  /*Soft delete the user immediately and create a job for batch deletion of listenig history
-   */
   console.log("In service");
   await softDeleteUser(userId);
   await deleteConnectedPlatforms(userId);
@@ -14,7 +10,6 @@ export const deleteUserService = async (userId: string) => {
 };
 
 export const queueDeletionJob = async (userId: string) => {
-  //load only userid to the queue and let worker fetch and delete
   console.log("Creating job");
 
   const createdJob = deleteQueue.add(
@@ -33,12 +28,11 @@ export const softDeleteUser = async (userId: string) => {
   await prisma.user.update({
     where: { id: userId },
     data: {
-      email: "undefined",
-      displayName: "undefined",
+      email: `deleted_${userId}@deleted.invalid`,
+      displayName: "Deleted user",
       passwordHash: "undefined",
     },
   });
-  console.log("Soft deleted user");
 };
 
 export const deleteConnectedPlatforms = async (userId: string) => {

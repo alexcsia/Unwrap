@@ -1,50 +1,89 @@
 import type { Request, Response } from "express";
 import { ApiError } from "@/errors/ApiError";
-import { uploadHistoryService } from "@/services/listeningHistory/uploadHistory.service";
 import { getPlatformAdapter } from "@/platforms/registry";
-import type { Platform } from "@/models/connectedPlatforms";
-/**
- * POST /api/history/upload
- *
- * Endpoint for uploading extended listening history.
- * Requires an authenticated user and a supported platform (for example Spotify).
- * Expects a processed file (zip) with extracted data paths.
- * Triggers background ingestion of listening events.
- * Returns success message on completion.
- * Returns an unauthorized error if no user is authenticated.
- */
+import { randomUUID } from "node:crypto";
+import prisma from "@/utils/prisma.util";
+import { historyQueue } from "@/lib/queue";
+import { bucket } from "@/lib/storage";
+
+const MAX_BYTES = 500 * 1024 * 1024;
 
 export const uploadHistoryController = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
-  const { platform } = req.params;
-
-  if (!platform)
-    throw new ApiError(
-      400,
-      "MISSING_PLATFORM",
-      "Streaming platform is missing from the request",
-    );
-
-  const user = req.user;
-  if (!user || !user.id) {
+  const userId = req.user!.id;
+  if (!userId) {
     throw new ApiError(401, "UNAUTHORIZED", "User ID missing from session");
   }
+  const platform = req.platform;
+  if (!platform) {
+    throw new ApiError(404, "NOT_FOUND", "Platform requested was not found");
+  }
+  const uploadId = randomUUID();
+  const objectName = `uploads/${userId}/${uploadId}.zip`;
 
-  const { filePath, extractedPath } = req.filePaths!;
-  const adapter = getPlatformAdapter(platform as Platform);
-  await uploadHistoryService(
-    filePath,
-    extractedPath,
-    user.id,
-    adapter.platformName,
+  const adapter = getPlatformAdapter(platform);
+  await prisma.upload.create({
+    data: {
+      id: uploadId,
+      userId,
+      platform: adapter.platformName,
+      objectName,
+      status: "PENDING",
+    },
+  });
+
+  const [url] = await bucket.file(objectName).getSignedUrl({
+    version: "v4",
+    action: "write",
+    expires: Date.now() + 15 * 60 * 1000,
+    contentType: "application/zip",
+    extensionHeaders: { "x-goog-content-length-range": `0,${MAX_BYTES}` },
+  });
+
+  res.status(201).json({ uploadId, url });
+};
+
+export const completeUpload = async (req: Request, res: Response) => {
+  const upload = await prisma.upload.findFirst({
+    where: { id: req.params.id, userId: req.user!.id },
+  });
+  if (!upload) throw new ApiError(404, "NOT_FOUND", "Upload not found");
+  if (upload.status !== "PENDING") {
+    res.json({ status: upload.status });
+
+    return;
+  } // retry-safe
+
+  const [meta] = await bucket
+    .file(upload.objectName)
+    .getMetadata()
+    .catch((err: any) => {
+      console.log(err);
+      throw new ApiError(400, "BAD_REQUEST", "File was not uploaded");
+    });
+  if (Number(meta.size) > MAX_BYTES)
+    throw new ApiError(400, "BAD_REQUEST", "File too large");
+
+  await historyQueue.add(
+    "import-upload",
+    { uploadId: upload.id },
+    {
+      jobId: `import-upload-${upload.id}`,
+      removeOnComplete: { age: 24 * 3600 },
+      attempts: 3,
+      backoff: {
+        type: "exponential",
+        delay: 2000,
+      },
+    },
   );
 
-  res
-    .status(200)
-    .json({
-      success: true,
-      message: "Listening history uploaded successfully",
-    });
+  await prisma.upload.update({
+    where: { id: upload.id },
+    data: { status: "QUEUED" },
+  });
+
+  res.json({ status: "QUEUED" });
 };

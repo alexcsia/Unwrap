@@ -37,7 +37,7 @@ export interface PlatformAdapter<P extends Platform> {
   getHistory?: (userId: string) => Promise<HistoryResponse>;
   ingestHistory?: (
     userId: string,
-    entry: UploadData,
+    entries: UploadData[],
   ) => Promise<IngestionResult>;
   poll?: (connection: PlatformConnectionMap[P]) => void;
 }

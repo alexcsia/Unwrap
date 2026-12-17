@@ -3,16 +3,20 @@ import { SpotifyRateLimitError } from "@/errors/spotifyRateLimitError";
 import type { SpotifyConnection } from "@/models/connectedPlatforms/types";
 import { createSpotifyUtils } from "../utils";
 
-const createClient = mock();
 const refreshAccessToken = mock();
-const getRateLimitWait = mock(async () => null);
 const fetchMock = mock();
+const createClientMock = mock();
+
+const cacheMock = {
+  get: mock(),
+  set: mock(),
+};
 
 const { fetchRecentTracks, getSpotifyArtistIds } = createSpotifyUtils({
-  createClient: createClient as any,
   refreshAccessToken: refreshAccessToken as any,
-  getRateLimitWait: getRateLimitWait as any,
   fetch: fetchMock as any,
+  createClient: createClientMock as any,
+  cache: cacheMock as any,
 });
 
 const user: SpotifyConnection = {
@@ -25,254 +29,351 @@ const user: SpotifyConnection = {
 } as any;
 
 const mockSpotifyTrack = {
-  track: {
-    id: "sp-track-1",
-    name: "Superstitious",
-    album: { name: "Talking Book" },
-    duration_ms: 245000,
-    external_ids: { isrc: "USMO17200123" },
-    artists: [{ id: "sp-artist-1", name: "Stevie Wonder" }],
-  },
-  played_at: "2024-06-01T12:00:00Z",
+  id: "sp-track-1",
+  name: "Superstitious",
+  album: { name: "Talking Book" },
+  duration_ms: 245000,
+  external_ids: { isrc: "USMO17200123" },
+  artists: [{ id: "sp-artist-1", name: "Stevie Wonder" }],
 };
 
-const mockSpotifyResponse = {
-  items: [mockSpotifyTrack],
+const mockRecentlyPlayedResponse = {
+  items: [
+    {
+      track: mockSpotifyTrack,
+      played_at: "2024-06-01T12:00:00Z",
+    },
+  ],
   cursors: {
     after: "1717243200000",
     before: "1717243200000",
   },
 };
 
-let getRecentlyPlayedTracks: ReturnType<typeof mock>;
-
-beforeEach(() => {
-  getRecentlyPlayedTracks = mock(async () => mockSpotifyResponse);
-
-  createClient.mockReset();
-  createClient.mockReturnValue({
-    player: { getRecentlyPlayedTracks },
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
   });
 
-  refreshAccessToken.mockReset();
-  getRateLimitWait.mockReset();
-  getRateLimitWait.mockResolvedValue(null);
+const errorResponse = (status: number, headers: Record<string, string> = {}) =>
+  new Response("", { status, headers });
+
+const mockTrackMetadata = () => ({
+  id: "sp-track-1",
+  name: "Test Track",
+  artists: [
+    {
+      id: "artist-1",
+      name: "Test Artist",
+    },
+  ],
+  external_ids: {
+    isrc: "USRC12345678",
+  },
+});
+
+beforeEach(() => {
   fetchMock.mockReset();
+  refreshAccessToken.mockReset();
+  createClientMock.mockReset();
+
+  cacheMock.get.mockReset();
+  cacheMock.set.mockReset();
+
+  refreshAccessToken.mockResolvedValue("new-access-token");
+
+  // Default to a cached client token so metadata tests don't
+  // need to mock the client-credentials endpoint.
+  cacheMock.get.mockResolvedValue("client-token");
+  cacheMock.set.mockResolvedValue("OK");
 });
 
 describe("fetchRecentTracks", () => {
-  beforeEach(() => {
-    getRecentlyPlayedTracks.mockClear();
-    refreshAccessToken.mockClear();
+  test("returns mapped tracks from Spotify response", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(mockRecentlyPlayedResponse));
 
-    getRecentlyPlayedTracks.mockResolvedValue(mockSpotifyResponse);
-  });
+    const result = await fetchRecentTracks(user);
 
-  describe("happy path", () => {
-    test("returns mapped tracks from Spotify response", async () => {
-      const result = await fetchRecentTracks(user);
-
-      expect(result).toHaveLength(1);
-      expect(result[0]).toMatchObject({
-        userId: "user-123",
-        platformTrackId: "sp-track-1",
-        platformName: "spotify",
-        trackName: "Superstitious",
-        albumName: "Talking Book",
-        durationMs: 245000,
-        isrc: "USMO17200123",
-        source: "get_recently_played",
-      });
-    });
-
-    test("maps artists correctly", async () => {
-      const result = await fetchRecentTracks(user);
-
-      expect(result[0]!.artists).toEqual([
-        { platformId: "sp-artist-1", name: "Stevie Wonder" },
-      ]);
-    });
-
-    test("converts played_at string to Date", async () => {
-      const result = await fetchRecentTracks(user);
-
-      expect(result[0]!.playedAt).toBeInstanceOf(Date);
-      expect(result[0]!.playedAt.toISOString()).toBe(
-        "2024-06-01T12:00:00.000Z",
-      );
-    });
-
-    test("returns empty array when Spotify returns no tracks", async () => {
-      getRecentlyPlayedTracks.mockResolvedValue({ items: [] });
-
-      const result = await fetchRecentTracks(user);
-
-      expect(result).toHaveLength(0);
-    });
-
-    test("passes cursor to Spotify API when provided", async () => {
-      await fetchRecentTracks(user, "1717243200000");
-
-      expect(getRecentlyPlayedTracks).toHaveBeenCalledWith(
-        50,
-        expect.objectContaining({ after: 1717243200000 }),
-      );
-    });
-
-    test("passes undefined to Spotify API when no cursor provided", async () => {
-      await fetchRecentTracks(user);
-
-      expect(getRecentlyPlayedTracks).toHaveBeenCalledWith(50, undefined);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      userId: "user-123",
+      platformTrackId: "sp-track-1",
+      platformName: "spotify",
+      trackName: "Superstitious",
+      albumName: "Talking Book",
+      durationMs: 245000,
+      isrc: "USMO17200123",
+      source: "get_recently_played",
     });
   });
 
-  describe("401 token refresh", () => {
-    test("refreshes token and retries on 401 response status", async () => {
-      getRecentlyPlayedTracks
-        .mockRejectedValueOnce({ response: { status: 401 } })
-        .mockResolvedValueOnce(mockSpotifyResponse);
+  test("maps artists correctly", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(mockRecentlyPlayedResponse));
 
-      refreshAccessToken.mockResolvedValue("new-access-token");
+    const result = await fetchRecentTracks(user);
 
-      const result = await fetchRecentTracks(user);
+    expect(result[0]!.artists).toEqual([
+      {
+        platformId: "sp-artist-1",
+        name: "Stevie Wonder",
+      },
+    ]);
+  });
 
-      expect(refreshAccessToken).toHaveBeenCalledWith(user);
-      expect(getRecentlyPlayedTracks).toHaveBeenCalledTimes(2);
-      expect(result).toHaveLength(1);
+  test("calculates playedAt by subtracting track duration from played_at", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(mockRecentlyPlayedResponse));
+
+    const result = await fetchRecentTracks(user);
+
+    expect(result[0]!.playedAt).toBeInstanceOf(Date);
+    expect(result[0]!.playedAt.getTime()).toBe(
+      new Date("2024-06-01T12:00:00Z").getTime() - 245000,
+    );
+  });
+
+  test("returns empty array when Spotify returns no tracks", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ items: [] }));
+
+    const result = await fetchRecentTracks(user);
+
+    expect(result).toHaveLength(0);
+  });
+
+  test("passes cursor to Spotify API when provided", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ items: [] }));
+
+    await fetchRecentTracks(user, "1717243200000");
+
+    const requestedUrl = new URL(fetchMock.mock.calls[0]![0] as string);
+
+    expect(requestedUrl.searchParams.get("limit")).toBe("50");
+    expect(requestedUrl.searchParams.get("after")).toBe("1717243200000");
+  });
+
+  test("omits after parameter when no cursor is provided", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ items: [] }));
+
+    await fetchRecentTracks(user);
+
+    const requestedUrl = new URL(fetchMock.mock.calls[0]![0] as string);
+
+    expect(requestedUrl.searchParams.get("limit")).toBe("50");
+    expect(requestedUrl.searchParams.has("after")).toBe(false);
+  });
+
+  test("sends the user's access token", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ items: [] }));
+
+    await fetchRecentTracks(user);
+
+    const init = fetchMock.mock.calls[0]![1] as RequestInit;
+
+    expect(new Headers(init.headers).get("Authorization")).toBe(
+      "Bearer access-token",
+    );
+  });
+
+  test("refreshes token and retries on 401", async () => {
+    fetchMock
+      .mockResolvedValueOnce(errorResponse(401))
+      .mockResolvedValueOnce(jsonResponse(mockRecentlyPlayedResponse));
+
+    refreshAccessToken.mockResolvedValue("new-access-token");
+
+    const result = await fetchRecentTracks(user);
+
+    expect(refreshAccessToken).toHaveBeenCalledWith(user);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result).toHaveLength(1);
+
+    const retryInit = fetchMock.mock.calls[1]![1] as RequestInit;
+
+    expect(new Headers(retryInit.headers).get("Authorization")).toBe(
+      "Bearer new-access-token",
+    );
+  });
+
+  test("does not refresh more than once", async () => {
+    fetchMock
+      .mockResolvedValueOnce(errorResponse(401))
+      .mockResolvedValueOnce(errorResponse(401));
+
+    await expect(fetchRecentTracks(user)).rejects.toMatchObject({
+      statusCode: 502,
+      code: "SPOTIFY_API_ERROR",
     });
 
-    test("refreshes token and retries on bad or expired token message", async () => {
-      getRecentlyPlayedTracks
-        .mockRejectedValueOnce({ message: "Bad or expired token" })
-        .mockResolvedValueOnce(mockSpotifyResponse);
+    expect(refreshAccessToken).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 
-      refreshAccessToken.mockResolvedValue("new-access-token");
+  test("throws a 502 for other Spotify API failures", async () => {
+    fetchMock.mockResolvedValueOnce(errorResponse(500));
 
-      await fetchRecentTracks(user);
-
-      expect(refreshAccessToken).toHaveBeenCalledTimes(1);
-      expect(getRecentlyPlayedTracks).toHaveBeenCalledTimes(2);
-    });
-
-    test("retries with new access token after refresh", async () => {
-      getRecentlyPlayedTracks
-        .mockRejectedValueOnce({ response: { status: 401 } })
-        .mockResolvedValueOnce(mockSpotifyResponse);
-
-      refreshAccessToken.mockResolvedValue("new-access-token");
-
-      await fetchRecentTracks(user);
-
-      expect(refreshAccessToken).toHaveBeenCalledWith(user);
+    await expect(fetchRecentTracks(user)).rejects.toMatchObject({
+      statusCode: 502,
+      code: "SPOTIFY_API_ERROR",
     });
   });
 
-  describe("429 rate limiting", () => {
-    test("throws SpotifyRateLimitError on 429 response status", async () => {
-      getRecentlyPlayedTracks.mockRejectedValue({
-        response: { status: 429, headers: { "retry-after": "30" } },
-      });
+  test("propagates SpotifyRateLimitError", async () => {
+    fetchMock.mockRejectedValueOnce(new SpotifyRateLimitError("30"));
 
-      await expect(fetchRecentTracks(user)).rejects.toBeInstanceOf(
-        SpotifyRateLimitError,
-      );
-    });
-
-    test("extracts retry-after from response headers", async () => {
-      getRecentlyPlayedTracks.mockRejectedValue({
-        response: { status: 429, headers: { "retry-after": "60" } },
-      });
-
-      try {
-        await fetchRecentTracks(user);
-      } catch (err) {
-        expect(err).toBeInstanceOf(SpotifyRateLimitError);
-        expect((err as SpotifyRateLimitError).retryAfter).toBe(60);
-      }
-    });
-
-    test("defaults retryAfter to 30 when header is missing", async () => {
-      getRecentlyPlayedTracks.mockRejectedValue({
-        response: { status: 429, headers: {} },
-      });
-
-      try {
-        await fetchRecentTracks(user);
-      } catch (err) {
-        expect(err).toBeInstanceOf(SpotifyRateLimitError);
-        expect((err as SpotifyRateLimitError).retryAfter).toBe(30);
-      }
-    });
+    await expect(fetchRecentTracks(user)).rejects.toBeInstanceOf(
+      SpotifyRateLimitError,
+    );
   });
 });
 
 describe("getSpotifyArtistIds", () => {
-  test("throws 400 on an invalid track URI", async () => {
-    await expect(getSpotifyArtistIds("", user)).rejects.toMatchObject({
-      statusCode: 400,
-    });
+  test("returns empty array for an empty list", async () => {
+    const result = await getSpotifyArtistIds([]);
+
+    expect(result).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  test("returns mapped artists", async () => {
-    fetchMock.mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers(),
-      json: async () => ({
-        artists: [{ id: "sp-artist-1", name: "Stevie Wonder" }],
+  test("returns mapped track metadata and artists", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        tracks: [mockTrackMetadata()],
       }),
-    } as any);
+    );
 
-    const result = await getSpotifyArtistIds("spotify:track:abc", user);
+    const result = await getSpotifyArtistIds(["sp-track-1"]);
 
     expect(result).toEqual([
-      { platformId: "sp-artist-1", name: "Stevie Wonder" },
+      {
+        trackId: "sp-track-1",
+        artists: [
+          {
+            platformId: "artist-1",
+            name: "Test Artist",
+          },
+        ],
+        isrc: "USRC12345678",
+      },
     ]);
   });
 
-  test("refreshes on 401 and retries with the new token", async () => {
-    refreshAccessToken.mockResolvedValue("new-token");
+  test("uses the batch tracks endpoint", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ tracks: [] }));
+
+    await getSpotifyArtistIds(["track-1", "track-2"]);
+
+    const url = fetchMock.mock.calls[0]![0] as string;
+
+    expect(url).toBe("https://api.spotify.com/v1/tracks?ids=track-1,track-2");
+  });
+
+  test("deduplicates track IDs", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ tracks: [] }));
+
+    await getSpotifyArtistIds(["track-1", "track-1", "track-2"]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![0]).toBe(
+      "https://api.spotify.com/v1/tracks?ids=track-1,track-2",
+    );
+  });
+
+  test("splits requests into batches of at most 50 tracks", async () => {
+    const trackIds = Array.from({ length: 51 }, (_, i) => `track-${i}`);
+
     fetchMock
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 401,
-        headers: new Headers(),
-      } as any)
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        headers: new Headers(),
-        json: async () => ({ artists: [{ id: "a1", name: "A" }] }),
-      } as any);
+      .mockResolvedValueOnce(jsonResponse({ tracks: [] }))
+      .mockResolvedValueOnce(jsonResponse({ tracks: [] }));
 
-    const result = await getSpotifyArtistIds("spotify:track:abc", user);
+    await getSpotifyArtistIds(trackIds);
 
-    expect(refreshAccessToken).toHaveBeenCalledWith(user);
-    expect(result).toEqual([{ platformId: "a1", name: "A" }]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const firstUrl = fetchMock.mock.calls[0]![0] as string;
+    const secondUrl = fetchMock.mock.calls[1]![0] as string;
+
+    expect(new URL(firstUrl).searchParams.get("ids")!.split(",")).toHaveLength(
+      50,
+    );
+
+    expect(new URL(secondUrl).searchParams.get("ids")!.split(",")).toHaveLength(
+      1,
+    );
   });
 
-  test("throws SpotifyRateLimitError on 429", async () => {
-    fetchMock.mockResolvedValue({
-      ok: false,
-      status: 429,
-      headers: new Headers({ "retry-after": "12" }),
-    } as any);
+  test("refreshes client token and retries on 401", async () => {
+    // First request uses the cached, expired token.
+    cacheMock.get.mockResolvedValueOnce("expired-token");
 
-    await expect(
-      getSpotifyArtistIds("spotify:track:abc", user),
-    ).rejects.toBeInstanceOf(SpotifyRateLimitError);
+    fetchMock
+      // Initial tracks request fails with 401.
+      .mockResolvedValueOnce(errorResponse(401))
+      // Force-refresh requests a new client token.
+      .mockResolvedValueOnce(
+        jsonResponse({
+          access_token: "new-client-token",
+          expires_in: 3600,
+        }),
+      )
+      // Retry tracks request succeeds.
+      .mockResolvedValueOnce(
+        jsonResponse({
+          tracks: [mockTrackMetadata()],
+        }),
+      );
+
+    const result = await getSpotifyArtistIds(["sp-track-1"]);
+
+    expect(result).toEqual([
+      {
+        trackId: "sp-track-1",
+        artists: [
+          {
+            platformId: "artist-1",
+            name: "Test Artist",
+          },
+        ],
+        isrc: "USRC12345678",
+      },
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    expect(cacheMock.set).toHaveBeenCalledWith(
+      "spotify:client-token",
+      "new-client-token",
+      "EX",
+      3540,
+    );
   });
 
-  test("throws a 502 on other failures", async () => {
-    fetchMock.mockResolvedValue({
-      ok: false,
-      status: 500,
-      headers: new Headers(),
-      text: async () => "boom",
-    } as any);
+  test("filters null tracks returned by Spotify", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        tracks: [null, mockTrackMetadata()],
+      }),
+    );
 
-    await expect(
-      getSpotifyArtistIds("spotify:track:abc", user),
-    ).rejects.toMatchObject({ statusCode: 502, code: "SPOTIFY_API_ERROR" });
+    const result = await getSpotifyArtistIds(["sp-track-1", "sp-track-2"]);
+
+    expect(result).toHaveLength(1);
+    expect(result[0]!.trackId).toBe("sp-track-1");
+  });
+
+  test("throws a 502 on other API failures", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("boom", { status: 500 }));
+
+    await expect(getSpotifyArtistIds(["sp-track-1"])).rejects.toMatchObject({
+      statusCode: 502,
+      code: "SPOTIFY_API_ERROR",
+    });
+  });
+
+  test("propagates SpotifyRateLimitError", async () => {
+    fetchMock.mockRejectedValueOnce(new SpotifyRateLimitError("12"));
+
+    await expect(getSpotifyArtistIds(["sp-track-1"])).rejects.toBeInstanceOf(
+      SpotifyRateLimitError,
+    );
   });
 });

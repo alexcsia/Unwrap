@@ -1,9 +1,8 @@
 import { ApiError } from "@/errors/ApiError";
-import bcrypt from "bcrypt";
 import type { createUserSchema } from "@/schemas/user.schema";
 import z from "zod";
 import { createUser, findUserByEmail } from "@/models/user.model";
-
+import { hashPassword } from "./helpers";
 /**
  * Service: createUserService
  *
@@ -38,10 +37,7 @@ export const createUserService = async (data: CreateUserInput) => {
     );
   }
 
-  const saltRounds = 10;
-  const salt = await bcrypt.genSalt(saltRounds);
-  const passwordHash = await bcrypt.hash(password, salt);
-
+  const passwordHash = await hashPassword(password);
   try {
     const user = await createUser(email, displayName, passwordHash);
     return user;

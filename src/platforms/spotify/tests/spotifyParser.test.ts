@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test, afterAll } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { Queue } from "bullmq";
 import { createSpotifyEntriesProcessor } from "../spotifyParser";
 
@@ -30,7 +30,7 @@ describe("processSpotifyEntries", () => {
     mockedAddBulk.mockResolvedValue([]);
   });
 
-  test("transforms Spotify entries into queue jobs", async () => {
+  test("transforms Spotify entries into a batch ingestion job", async () => {
     const entry = createSpotifyEntry();
 
     await processSpotifyEntries([entry], USER_ID);
@@ -46,13 +46,19 @@ describe("processSpotifyEntries", () => {
       data: {
         userId: USER_ID,
         platform: "spotify",
-        entry: {
-          userId: USER_ID,
-          platformTrackId: "track-123",
-          platformName: "spotify",
-          playedAt: new Date("2026-01-01T12:00:00Z"),
-          source: "spotify_upload",
-        },
+        entries: [
+          {
+            spotify_track_uri: "spotify:track:track-123",
+            platformName: "spotify",
+            master_metadata_track_name: "Test Track",
+            master_metadata_album_album_name: "Test Album",
+            master_metadata_album_artist_name: "Test Artist",
+            ms_played: 200000,
+            source: "spotify_upload",
+            isrc: null,
+            ts: "2026-01-01T12:00:00Z",
+          },
+        ],
       },
       opts: {
         attempts: 3,
@@ -66,13 +72,18 @@ describe("processSpotifyEntries", () => {
         },
       },
     });
+
+    expect(jobs[0].data.entries[0].uploadedAt).toBeString();
+    expect(jobs[0].data.entries[0].metadata).toEqual(entry);
   });
 
-  test("extracts the Spotify track ID from the URI", async () => {
+  test("preserves the Spotify track URI in the batch entry", async () => {
+    const trackId = "4iV5W9uYEdYUVa79Axb7Rh";
+
     await processSpotifyEntries(
       [
         createSpotifyEntry({
-          spotify_track_uri: "spotify:track:4iV5W9uYEdYUVa79Axb7Rh",
+          spotify_track_uri: `spotify:track:${trackId}`,
         }),
       ],
       USER_ID,
@@ -80,10 +91,12 @@ describe("processSpotifyEntries", () => {
 
     const jobs = mockedAddBulk.mock.calls[0]![0];
 
-    expect(jobs[0].data.entry.platformTrackId).toBe("4iV5W9uYEdYUVa79Axb7Rh");
+    expect(jobs[0].data.entries[0].spotify_track_uri).toBe(
+      `spotify:track:${trackId}`,
+    );
   });
 
-  test("creates jobs in batches", async () => {
+  test("creates batch jobs using the configured batch size", async () => {
     const entries = Array.from({ length: 21 }, (_, index) =>
       createSpotifyEntry({
         spotify_track_uri: `spotify:track:track${index}`,
@@ -98,6 +111,52 @@ describe("processSpotifyEntries", () => {
 
     const allJobs = mockedAddBulk.mock.calls.flatMap((call) => call[0]);
 
-    expect(allJobs).toHaveLength(21);
+    expect(allJobs).toHaveLength(3);
+
+    expect(allJobs.map((job: any) => job.data.entries.length)).toEqual([
+      10, 10, 1,
+    ]);
+
+    const allEntries = allJobs.flatMap((job: any) => job.data.entries);
+
+    expect(allEntries).toHaveLength(21);
+  });
+
+  test("skips entries without a Spotify track URI", async () => {
+    await processSpotifyEntries(
+      [createSpotifyEntry({ spotify_track_uri: null }), createSpotifyEntry()],
+      USER_ID,
+    );
+
+    const jobs = mockedAddBulk.mock.calls[0]![0];
+
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].data.entries).toHaveLength(1);
+  });
+
+  test("does not enqueue jobs when all entries are invalid", async () => {
+    await processSpotifyEntries(
+      [
+        createSpotifyEntry({ spotify_track_uri: null }),
+        createSpotifyEntry({ spotify_track_uri: undefined }),
+      ],
+      USER_ID,
+    );
+
+    expect(mockedAddBulk).not.toHaveBeenCalled();
+  });
+
+  test("does not enqueue jobs when entries are empty", async () => {
+    await processSpotifyEntries([], USER_ID);
+
+    expect(mockedAddBulk).not.toHaveBeenCalled();
+  });
+
+  test("rejects when user ID is missing", async () => {
+    await expect(
+      processSpotifyEntries([createSpotifyEntry()], ""),
+    ).rejects.toThrow("User ID is undefined");
+
+    expect(mockedAddBulk).not.toHaveBeenCalled();
   });
 });

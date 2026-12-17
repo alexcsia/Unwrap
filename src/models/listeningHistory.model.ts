@@ -1,14 +1,16 @@
 import type { SpotifyListeningHistoryDTO } from "@/platforms/spotify/types";
 import prisma from "@/utils/prisma.util";
 import type { ListeningHistory } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 export const saveListeningHistory = async (
   listeningHistory: SpotifyListeningHistoryDTO,
   trackId: string,
   userId: string,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
 ): Promise<ListeningHistory> => {
   try {
-    const entry = await prisma.listeningHistory.create({
+    const entry = await db.listeningHistory.create({
       data: {
         userId: userId,
         platformName: listeningHistory.platformName,
