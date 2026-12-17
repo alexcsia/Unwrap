@@ -1,10 +1,10 @@
 import { fetchRecentTracks } from "@/platforms/spotify/utils";
 import { redisCache } from "@/lib/redis";
 import prisma from "@/utils/prisma.util";
+import { enqueueDedupe } from "@/workers/dedupeAndEnrich/dedupe";
+import type { SpotifyConnection } from "@/models/connectedPlatforms/types";
 import { batchSaveSpotifyArtists } from "./batchSaveArtists";
 import { batchSaveSpotifyTracks } from "./batchSaveTracks";
-import { enqueueDedupe } from "../../dedupeAndEnrich/dedupe";
-import type { SpotifyConnection } from "@/models/connectedPlatforms/types";
 
 export type SpotifyPollerDeps = {
   fetchRecentTracks: typeof fetchRecentTracks;
