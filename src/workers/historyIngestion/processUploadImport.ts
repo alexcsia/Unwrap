@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { UnrecoverableError, type Job } from "bullmq";
 import prisma from "@/utils/prisma.util";
-import { bucket } from "@/lib/storage";
+import { getUploadBucket } from "@/lib/storage";
 import { historyQueue } from "@/lib/queue";
 import type { Platform } from "@/models/connectedPlatforms/types";
 import type { IngestEntry } from "../types";
@@ -51,9 +51,12 @@ const defaultDeps: UploadImportDeps = {
       data: { status: status as any },
     }),
   downloadObject: async (objectName, destination) => {
+    const bucket = getUploadBucket();
     await bucket.file(objectName).download({ destination });
   },
   deleteObject: async (objectName) => {
+    const bucket = getUploadBucket();
+
     await bucket.file(objectName).delete({ ignoreNotFound: true });
   },
   addIngestBatch: (name, data, options) =>

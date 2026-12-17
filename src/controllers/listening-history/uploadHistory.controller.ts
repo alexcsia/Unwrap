@@ -4,7 +4,7 @@ import { getPlatformAdapter } from "@/platforms/registry";
 import { randomUUID } from "node:crypto";
 import prisma from "@/utils/prisma.util";
 import { historyQueue } from "@/lib/queue";
-import { bucket } from "@/lib/storage";
+import { getStorage, getUploadBucket } from "@/lib/storage";
 
 const MAX_BYTES = 500 * 1024 * 1024;
 
@@ -33,6 +33,7 @@ export const uploadHistoryController = async (
       status: "PENDING",
     },
   });
+  const bucket = getUploadBucket();
 
   const [url] = await bucket.file(objectName).getSignedUrl({
     version: "v4",
@@ -55,6 +56,8 @@ export const completeUpload = async (req: Request, res: Response) => {
 
     return;
   } // retry-safe
+
+  const bucket = getUploadBucket();
 
   const [meta] = await bucket
     .file(upload.objectName)
