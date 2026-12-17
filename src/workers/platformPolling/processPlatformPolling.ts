@@ -8,8 +8,6 @@ import { spotifyGate, lastfmGate } from "@/lib/rateGate";
 import { SpotifyRateLimitError } from "@/errors/spotifyRateLimitError";
 import { LastfmRateLimitError } from "@/errors/lastfmRateLimitError";
 
-export const CURSOR_TTL = 7 * 24 * 60 * 60; // 7 days
-
 const gates = {
   spotify: spotifyGate,
   lastfm: lastfmGate,
