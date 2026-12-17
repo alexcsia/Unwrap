@@ -4,7 +4,7 @@ import { maintenanceQueue } from "@/lib/queue";
 
 type Db = Prisma.TransactionClient;
 
-const KEEP = "spotify"; // the row that survives
+const KEEP = "spotify";
 const DROP = "lastfm";
 const FALLBACK_DURATION_MS = 180_000;
 
@@ -15,8 +15,16 @@ export const dedupeTrackListens = async (
   durationMs?: number | null,
 ): Promise<number> => {
   const rows = await db.listeningHistory.findMany({
-    where: { userId, trackId, platformName: { in: [KEEP, DROP] } },
-    select: { id: true, platformName: true, playedAt: true },
+    where: {
+      userId,
+      trackId,
+      platformName: { in: [KEEP, DROP] },
+    },
+    select: {
+      id: true,
+      platformName: true,
+      playedAt: true,
+    },
     orderBy: { playedAt: "asc" },
   });
 
@@ -37,26 +45,45 @@ export const dedupeTrackListens = async (
     for (const d of drop) {
       const t = d.playedAt.getTime();
       let gap = Math.min(Math.abs(t - start), Math.abs(t - end));
-      if (gap > TOL && t < start && start - t <= PAUSE_MAX) gap = start - t;
-      if (gap <= Math.max(TOL, PAUSE_MAX))
-        pairs.push({ k: k.id, d: d.id, gap });
+
+      if (gap > TOL && t < start && start - t <= PAUSE_MAX) {
+        gap = start - t;
+      }
+
+      if (gap <= Math.max(TOL, PAUSE_MAX)) {
+        pairs.push({
+          k: k.id,
+          d: d.id,
+          gap,
+        });
+      }
     }
   }
 
   pairs.sort((a, b) => a.gap - b.gap);
 
+  // a spotify play can match exactly one lastfm play,
+  // and each lastfm  play can be matched only once
   const usedKeep = new Set<string>();
   const claimed = new Set<string>();
-  for (const p of pairs) {
-    if (usedKeep.has(p.k) || claimed.has(p.d)) continue;
-    usedKeep.add(p.k);
-    claimed.add(p.d);
+
+  for (const pair of pairs) {
+    if (usedKeep.has(pair.k) || claimed.has(pair.d)) {
+      continue;
+    }
+
+    usedKeep.add(pair.k);
+    claimed.add(pair.d);
   }
 
-  if (claimed.size === 0) return 0;
+  if (claimed.size === 0) {
+    return 0;
+  }
 
   await db.listeningHistory.deleteMany({
-    where: { id: { in: [...claimed] } },
+    where: {
+      id: { in: [...claimed] },
+    },
   });
 
   return claimed.size;
@@ -76,8 +103,14 @@ export const dedupeUserHistory = async (userId: string): Promise<number> => {
   `;
 
   let removed = 0;
-  for (const t of tracks) {
-    removed += await dedupeTrackListens(prisma, userId, t.id, t.durationMs);
+
+  for (const track of tracks) {
+    removed += await dedupeTrackListens(
+      prisma,
+      userId,
+      track.id,
+      track.durationMs,
+    );
   }
 
   return removed;
