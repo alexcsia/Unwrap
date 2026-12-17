@@ -1,52 +1,30 @@
 import { beforeEach, describe, expect, test, mock } from "bun:test";
 
-import { toUploadData } from "../../helpers";
-import type { UploadData } from "@/workers/types";
-import { toSpotifyDTOs } from "../../helpers";
-import type { UploadArtist } from "@/workers/types";
+import { toUploadData, toSpotifyDTOs } from "../../helpers";
+import type { UploadData, UploadArtist } from "@/workers/types";
+
 const USER_ID = "user-123";
 
 const baseRawEntry = {
-  platformTrackId: "track-abc",
-  platformName: "spotify",
-  trackName: "Test Track",
-  albumName: "Test Album",
-  durationMs: 180000,
-  source: "spotify_upload",
-  playedAt: "2026-01-01T12:00:00Z",
-  artists: [
-    {
-      name: "Test Artist",
-      platformId: "spotify:artist:123",
-    },
-  ],
+  spotify_track_uri: "spotify:track:track-abc",
+  master_metadata_track_name: "Test Track",
+  master_metadata_album_album_name: "Test Album",
+  master_metadata_album_artist_name: "Test Artist",
+  ms_played: 180000,
+  ts: "2026-01-01T12:00:00Z",
+  isrc: undefined,
+  uploadedAt: undefined,
+  metadata: undefined,
 };
 
-const findOrCreateTrack = mock();
-const findOrCreateArtist = mock();
-const connectArtistsAndTrack = mock();
-const saveListeningHistory = mock();
-const transaction = mock(async (fn: () => Promise<unknown>) => fn());
-
-const getSpotifyArtistIdsMock = mock();
-const redisSetMock = mock();
-
 beforeEach(() => {
-  findOrCreateTrack.mockReset();
-  findOrCreateArtist.mockReset();
-  connectArtistsAndTrack.mockReset();
-  saveListeningHistory.mockReset();
-  transaction.mockReset();
-  transaction.mockImplementation(async (fn: () => Promise<unknown>) => fn());
-
-  getSpotifyArtistIdsMock.mockReset();
-  redisSetMock.mockReset();
+  // No mocks are currently needed by these mapper tests.
 });
 
 describe("toSpotifyDTOs", () => {
   test("should map UploadData and artists to Spotify DTOs", () => {
     const entry: UploadData = {
-      userId: "user-123",
+      userId: USER_ID,
       platformTrackId: "track-123",
       platformName: "spotify",
       trackName: "Poker Face",
@@ -96,7 +74,8 @@ describe("toSpotifyDTOs", () => {
   });
 
   test("should return empty artists when no artists are resolved", () => {
-    const entry = {
+    const entry: UploadData = {
+      userId: USER_ID,
       platformTrackId: "track-123",
       trackName: "Poker Face",
       albumName: "The Fame",
@@ -107,7 +86,8 @@ describe("toSpotifyDTOs", () => {
       platformName: "spotify",
       source: "upload",
       uploadedAt: new Date(),
-    } as UploadData;
+      artists: [],
+    };
 
     const result = toSpotifyDTOs(entry, []);
 
@@ -133,15 +113,15 @@ describe("toUploadData", () => {
       trackName: "Test Track",
       albumName: "Test Album",
       durationMs: 180000,
-      source: "spotify_upload",
+      source: "upload",
       isrc: "US1234567890",
       metadata: { key: "value" },
       playedAt: new Date("2026-01-01T12:00:00Z"),
       uploadedAt: new Date("2026-01-02T12:00:00Z"),
       artists: [
         {
-          platformId: "spotify:artist:123",
           name: "Test Artist",
+          platformId: "pending:Test Artist",
         },
       ],
     });
@@ -172,23 +152,10 @@ describe("toUploadData", () => {
     expect(result.metadata).toEqual({});
   });
 
-  test("creates pending: platformId fallback when missing or stringified 'undefined'", () => {
+  test("creates a pending platformId for the raw Spotify artist", () => {
     const raw = {
       ...baseRawEntry,
-      artists: [
-        {
-          name: "Artist A",
-          platformId: undefined,
-        },
-        {
-          name: "Artist B",
-          platformId: "undefined",
-        },
-        {
-          name: "Artist C",
-          platformId: "spotify:artist:456",
-        },
-      ],
+      master_metadata_album_artist_name: "Artist A",
     };
 
     const result = toUploadData(USER_ID, raw as any);
@@ -198,37 +165,20 @@ describe("toUploadData", () => {
         name: "Artist A",
         platformId: "pending:Artist A",
       },
-      {
-        name: "Artist B",
-        platformId: "pending:Artist B",
-      },
-      {
-        name: "Artist C",
-        platformId: "spotify:artist:456",
-      },
     ]);
   });
 
-  test("filters out artist records with missing or empty names", () => {
+  test("uses the Spotify artist name in the pending platformId", () => {
     const raw = {
       ...baseRawEntry,
-      artists: [
-        {
-          name: "Valid Artist",
-          platformId: "123",
-        },
-        {
-          name: "",
-          platformId: "456",
-        },
-        null,
-        undefined,
-      ],
+      master_metadata_album_artist_name: "Lady Gaga",
     };
 
     const result = toUploadData(USER_ID, raw as any);
 
-    expect(result.artists).toHaveLength(1);
-    expect(result.artists[0]!.name).toBe("Valid Artist");
+    expect(result.artists[0]).toEqual({
+      name: "Lady Gaga",
+      platformId: "pending:Lady Gaga",
+    });
   });
 });

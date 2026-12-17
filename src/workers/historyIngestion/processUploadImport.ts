@@ -7,98 +7,135 @@ import { bucket } from "@/lib/storage";
 import { historyQueue } from "@/lib/queue";
 import type { Platform } from "@/models/connectedPlatforms/types";
 import type { IngestEntry } from "../types";
-import { rm, mkdir, stat, readFile } from "node:fs/promises";
+import { rm, mkdir, readFile } from "node:fs/promises";
 
-const MAX_UNCOMPRESSED = 1024 ** 3; // 1 GB total
+const MAX_UNCOMPRESSED = 1024 ** 3;
 const MAX_FILES = 200;
 const BATCH_SIZE = 100;
 
-export const processUploadImport = async (job: Job<{ uploadId: string }>) => {
-  const upload = await prisma.upload.findUnique({
-    where: { id: job.data.uploadId },
-  });
-  if (!upload || upload.status === "DONE") return;
-
-  const tmpDir = path.join(os.tmpdir(), "unwrap-uploads");
-  const tmp = path.join(tmpDir, `${upload.id}.zip`);
-
-  await mkdir(tmpDir, { recursive: true });
-  try {
-    await bucket.file(upload.objectName).download({ destination: tmp });
-
-    const zipBuffer = await readFile(tmp);
-
-    const zip = new AdmZip(zipBuffer);
-    const allEntries = zip.getEntries();
-
-    console.log("[history] ZIP opened:", {
-      entries: allEntries.length,
-      files: allEntries.map((e) => ({
-        name: e.entryName,
-        isDirectory: e.isDirectory,
-        size: e.header.size,
-      })),
-    });
-
-    const files = allEntries.filter(
-      (e) =>
-        !e.isDirectory && /Streaming_History_Audio.*\.json$/i.test(e.entryName),
-    );
-
-    // zip-bomb guard
-    const total = files.reduce((n, e) => n + e.header.size, 0);
-    if (
-      files.length === 0 ||
-      files.length > MAX_FILES ||
-      total > MAX_UNCOMPRESSED
-    ) {
-      throw new UnrecoverableError("Invalid or oversized archive");
-    }
-
-    let fileIdx = 0;
-    for (const entry of files) {
-      console.log("[history] Reading JSON:", entry.entryName);
-
-      const buffer = entry.getData();
-
-      console.log("[history] JSON read:", {
-        file: entry.entryName,
-        bytes: buffer.length,
-      });
-
-      const entries: IngestEntry[] = JSON.parse(buffer.toString("utf8"));
-
-      for (let i = 0; i < entries.length; i += BATCH_SIZE) {
-        await historyQueue.add(
-          "ingest-batch",
-          {
-            userId: upload.userId,
-            platform: upload.platform as Platform,
-            entries: entries.slice(i, i + BATCH_SIZE),
-          },
-          {
-            jobId: `import-${upload.id}-${fileIdx}-${i}`,
-            removeOnComplete: { age: 24 * 3600 },
-          },
-        );
-      }
-      fileIdx++;
-    }
-
-    await prisma.upload.update({
-      where: { id: upload.id },
-      data: { status: "IMPORTING" },
-    });
-    await bucket.file(upload.objectName).delete({ ignoreNotFound: true });
-  } catch (err) {
-    if (err instanceof UnrecoverableError) {
-      await prisma.upload.update({
-        where: { id: upload.id },
-        data: { status: "FAILED" },
-      });
-    }
-    throw err;
-  } finally {
-    await rm(tmp, { force: true });
-  }
+type UploadRecord = {
+  id: string;
+  userId: string;
+  status: string;
+  objectName: string;
+  platform: string;
 };
+
+type UploadImportDeps = {
+  findUpload: (id: string) => Promise<UploadRecord | null>;
+  updateUpload: (id: string, status: string) => Promise<unknown>;
+  downloadObject: (objectName: string, destination: string) => Promise<void>;
+  deleteObject: (objectName: string) => Promise<void>;
+  addIngestBatch: (
+    name: string,
+    data: {
+      userId: string;
+      platform: Platform;
+      entries: IngestEntry[];
+    },
+    options: {
+      jobId: string;
+      removeOnComplete: { age: number };
+    },
+  ) => Promise<unknown>;
+  makeDir: (dir: string) => Promise<unknown>;
+  readFile: (file: string) => Promise<Buffer>;
+  removeFile: (file: string) => Promise<unknown>;
+};
+
+const defaultDeps: UploadImportDeps = {
+  findUpload: (id) => prisma.upload.findUnique({ where: { id } }) as any,
+  updateUpload: (id, status) =>
+    prisma.upload.update({
+      where: { id },
+      data: { status: status as any },
+    }),
+  downloadObject: async (objectName, destination) => {
+    await bucket.file(objectName).download({ destination });
+  },
+  deleteObject: async (objectName) => {
+    await bucket.file(objectName).delete({ ignoreNotFound: true });
+  },
+  addIngestBatch: (name, data, options) =>
+    historyQueue.add(name, data, options),
+  makeDir: (dir) => mkdir(dir, { recursive: true }),
+  readFile,
+  removeFile: (file) => rm(file, { force: true }),
+};
+
+export const createUploadImportProcessor = (
+  deps: UploadImportDeps = defaultDeps,
+) => {
+  return async (job: Job<{ uploadId: string }>) => {
+    const upload = await deps.findUpload(job.data.uploadId);
+
+    if (!upload || upload.status === "DONE") return;
+
+    const tmpDir = path.join(os.tmpdir(), "unwrap-uploads");
+    const tmp = path.join(tmpDir, `${upload.id}.zip`);
+
+    await deps.makeDir(tmpDir);
+
+    try {
+      await deps.downloadObject(upload.objectName, tmp);
+
+      const zipBuffer = await deps.readFile(tmp);
+      const zip = new AdmZip(zipBuffer);
+      const allEntries = zip.getEntries();
+
+      const files = allEntries.filter(
+        (e) =>
+          !e.isDirectory &&
+          /Streaming_History_Audio.*\.json$/i.test(e.entryName),
+      );
+
+      const total = files.reduce((n, e) => n + e.header.size, 0);
+
+      if (
+        files.length === 0 ||
+        files.length > MAX_FILES ||
+        total > MAX_UNCOMPRESSED
+      ) {
+        await deps.updateUpload(upload.id, "FAILED");
+        throw new UnrecoverableError("Invalid or oversized archive");
+      }
+
+      let fileIdx = 0;
+
+      for (const entry of files) {
+        const buffer = entry.getData();
+        const entries: IngestEntry[] = JSON.parse(buffer.toString("utf8"));
+
+        for (let i = 0; i < entries.length; i += BATCH_SIZE) {
+          await deps.addIngestBatch(
+            "ingest-batch",
+            {
+              userId: upload.userId,
+              platform: upload.platform as Platform,
+              entries: entries.slice(i, i + BATCH_SIZE),
+            },
+            {
+              jobId: `import-${upload.id}-${fileIdx}-${i}`,
+              removeOnComplete: { age: 24 * 3600 },
+            },
+          );
+        }
+
+        fileIdx++;
+      }
+
+      await deps.updateUpload(upload.id, "IMPORTING");
+      await deps.deleteObject(upload.objectName);
+    } catch (err) {
+      if (err instanceof UnrecoverableError) {
+        await deps.updateUpload(upload.id, "FAILED");
+      }
+
+      throw err;
+    } finally {
+      await deps.removeFile(tmp);
+    }
+  };
+};
+
+export const processUploadImport = createUploadImportProcessor();

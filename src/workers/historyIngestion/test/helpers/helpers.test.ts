@@ -4,96 +4,140 @@ import { createFetchAndCacheSpotifyArtists } from "../../helpers";
 import { CACHE_TTL_SEC } from "@/workers/shared/rateLimit";
 import type { UploadData } from "../../../types";
 
-import type { SpotifyConnection } from "@/models/connectedPlatforms/types";
-
-const findOrCreateTrack = mock();
-const findOrCreateArtist = mock();
-const connectArtistsAndTrack = mock();
-const saveListeningHistory = mock();
-const transaction = mock(async (fn: () => Promise<unknown>) => fn());
-
 const getSpotifyArtistIdsMock = mock();
+const redisGetMock = mock();
+const redisExpireMock = mock();
 const redisSetMock = mock();
 
 const fetchAndCacheSpotifyArtists = createFetchAndCacheSpotifyArtists({
   getSpotifyArtistIds: getSpotifyArtistIdsMock as any,
-  cache: { set: redisSetMock as any },
+  cache: {
+    get: redisGetMock as any,
+    expire: redisExpireMock as any,
+    set: redisSetMock as any,
+  },
   cacheTtlSec: CACHE_TTL_SEC,
 });
 
 beforeEach(() => {
-  findOrCreateTrack.mockReset();
-  findOrCreateArtist.mockReset();
-  connectArtistsAndTrack.mockReset();
-  saveListeningHistory.mockReset();
-  transaction.mockReset();
-  transaction.mockImplementation(async (fn: () => Promise<unknown>) => fn());
-
   getSpotifyArtistIdsMock.mockReset();
+  redisGetMock.mockReset();
+  redisExpireMock.mockReset();
   redisSetMock.mockReset();
+
+  redisGetMock.mockResolvedValue(null);
+  redisExpireMock.mockResolvedValue(1);
+  redisSetMock.mockResolvedValue("OK");
 });
 
 describe("fetchAndCacheSpotifyArtists", () => {
-  test("should fetch, cache, and return Spotify artists", async () => {
-    const artists = [
+  test("should fetch, cache, and return Spotify metadata", async () => {
+    const metadata = [
       {
-        platformId: "spotify-123",
-        name: "Lady Gaga",
-      },
-      {
-        platformId: "spotify-456",
-        name: "Bruno Mars",
+        trackId: "track-123",
+        artists: [
+          { platformId: "spotify-123", name: "Lady Gaga" },
+          { platformId: "spotify-456", name: "Bruno Mars" },
+        ],
+        isrc: "USRC12345678",
       },
     ];
 
-    getSpotifyArtistIdsMock.mockResolvedValue(artists);
-    redisSetMock.mockResolvedValue("OK");
+    getSpotifyArtistIdsMock.mockResolvedValue(metadata);
 
-    const entry = {
-      platformTrackId: "track-123",
-    } as UploadData;
+    const entries = [
+      {
+        platformTrackId: "track-123",
+      } as UploadData,
+    ];
 
-    const connection = {} as SpotifyConnection;
+    const result = await fetchAndCacheSpotifyArtists(entries);
 
-    const result = await fetchAndCacheSpotifyArtists(
-      entry,
-      connection,
-      "spotify:artists:track-123",
-    );
+    expect(result.get("track-123")).toEqual({
+      artists: metadata[0]!.artists,
+      isrc: "USRC12345678",
+    });
 
-    expect(result).toEqual(artists);
+    expect(getSpotifyArtistIdsMock).toHaveBeenCalledWith(["track-123"]);
 
     expect(redisSetMock).toHaveBeenCalledWith(
-      "spotify:artists:track-123",
-      JSON.stringify(artists),
+      "spotify:track:track-123:artists",
+      JSON.stringify({
+        artists: metadata[0]!.artists,
+        isrc: "USRC12345678",
+      }),
       "EX",
       CACHE_TTL_SEC,
     );
   });
 
-  test("should return an empty array when Spotify returns no artists", async () => {
-    getSpotifyArtistIdsMock.mockResolvedValue([]);
-    redisSetMock.mockResolvedValue("OK");
+  test("should return cached metadata without calling Spotify", async () => {
+    const cachedMetadata = {
+      artists: [{ platformId: "spotify-123", name: "Lady Gaga" }],
+      isrc: "USRC12345678",
+    };
 
-    const entry = {
-      platformTrackId: "track-123",
-    } as UploadData;
+    redisGetMock.mockResolvedValue(JSON.stringify(cachedMetadata));
 
-    const connection = {} as SpotifyConnection;
+    const entries = [
+      {
+        platformTrackId: "track-123",
+      } as UploadData,
+    ];
 
-    const result = await fetchAndCacheSpotifyArtists(
-      entry,
-      connection,
-      "spotify:artists:track-123",
-    );
+    const result = await fetchAndCacheSpotifyArtists(entries);
 
-    expect(result).toEqual([]);
+    expect(result.get("track-123")).toEqual(cachedMetadata);
 
-    expect(redisSetMock).toHaveBeenCalledWith(
-      "spotify:artists:track-123",
-      JSON.stringify([]),
-      "EX",
+    expect(redisExpireMock).toHaveBeenCalledWith(
+      "spotify:track:track-123:artists",
       CACHE_TTL_SEC,
     );
+
+    expect(getSpotifyArtistIdsMock).not.toHaveBeenCalled();
+    expect(redisSetMock).not.toHaveBeenCalled();
+  });
+
+  test("should return an empty artist list when Spotify has no artists", async () => {
+    getSpotifyArtistIdsMock.mockResolvedValue([
+      {
+        trackId: "track-123",
+        artists: [],
+        isrc: null,
+      },
+    ]);
+
+    const entries = [
+      {
+        platformTrackId: "track-123",
+      } as UploadData,
+    ];
+
+    const result = await fetchAndCacheSpotifyArtists(entries);
+
+    expect(result.get("track-123")).toEqual({
+      artists: [],
+      isrc: null,
+    });
+  });
+
+  test("should fetch each unique track only once", async () => {
+    getSpotifyArtistIdsMock.mockResolvedValue([
+      {
+        trackId: "track-123",
+        artists: [{ platformId: "spotify-123", name: "Lady Gaga" }],
+        isrc: null,
+      },
+    ]);
+
+    const entries = [
+      { platformTrackId: "track-123" },
+      { platformTrackId: "track-123" },
+    ] as UploadData[];
+
+    const result = await fetchAndCacheSpotifyArtists(entries);
+
+    expect(result.size).toBe(1);
+    expect(getSpotifyArtistIdsMock).toHaveBeenCalledTimes(1);
   });
 });
