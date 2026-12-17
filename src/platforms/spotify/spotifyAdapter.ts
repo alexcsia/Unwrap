@@ -9,7 +9,7 @@ import {
 } from "./auth";
 import { createSpotifyGetHistoryHandler } from "./getHistory";
 import { createSpotifyUploadHandler } from "./upload";
-import { spotifyPoller } from "@/workers/platformPolling/spotifyPoller";
+import { spotifyPoller } from "@/workers/platformPolling/spotify/spotifyPoller";
 
 export const spotifyAdapter: PlatformAdapter<"spotify"> = {
   platformName: "spotify",

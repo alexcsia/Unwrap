@@ -1,9 +1,15 @@
 import { ApiError } from "@/errors/ApiError";
 import { historyQueue } from "@/lib/queue";
-import { spotifyAdapter } from "./spotifyAdapter";
+import type { IngestBatchJobData } from "@/workers/types";
+
+const PLATFORM_NAME: IngestBatchJobData["platform"] = "spotify";
 
 export const createSpotifyEntriesProcessor = (queue: typeof historyQueue) => {
-  return async (rawEntries: any[], userId: string, BATCH_SIZE = 1000) => {
+  return async (
+    rawEntries: any[],
+    userId: string,
+    BATCH_SIZE = 1000,
+  ): Promise<void> => {
     if (!userId) {
       throw new ApiError(500, "UNAUTHORIZED", "User ID is undefined");
     }
@@ -19,7 +25,7 @@ export const createSpotifyEntriesProcessor = (queue: typeof historyQueue) => {
         .filter((raw) => Boolean(raw.spotify_track_uri))
         .map((raw) => ({
           spotify_track_uri: raw.spotify_track_uri,
-          platformName: spotifyAdapter.platformName,
+          platformName: PLATFORM_NAME,
           master_metadata_track_name:
             raw.master_metadata_track_name || "Unknown Track",
           master_metadata_album_album_name:
@@ -36,24 +42,25 @@ export const createSpotifyEntriesProcessor = (queue: typeof historyQueue) => {
 
       if (validEntries.length === 0) continue;
 
-      const jobs = [
+      await queue.addBulk([
         {
           name: "history-ingestion",
           data: {
             userId,
             entries: validEntries,
-            platform: spotifyAdapter.platformName,
+            platform: PLATFORM_NAME,
           },
           opts: {
             removeOnComplete: true,
             removeOnFail: { count: 1000 },
             attempts: 3,
-            backoff: { type: "exponential", delay: 2000 },
+            backoff: {
+              type: "exponential",
+              delay: 2000,
+            },
           },
         },
-      ];
-
-      const createdJobs = await queue.addBulk(jobs);
+      ]);
     }
   };
 };

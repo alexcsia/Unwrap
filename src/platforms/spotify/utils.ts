@@ -30,6 +30,15 @@ export type SpotifyUtilsDeps = {
   };
   refreshAccessToken: (user: SpotifyConnection) => Promise<string>;
   fetch: typeof fetch;
+  cache: {
+    get: (key: string) => Promise<string | null>;
+    set: (
+      key: string,
+      value: string,
+      mode: "EX",
+      seconds: number,
+    ) => Promise<unknown>;
+  };
 };
 
 const defaultDeps: SpotifyUtilsDeps = {
@@ -42,6 +51,7 @@ const defaultDeps: SpotifyUtilsDeps = {
     }) as any,
   refreshAccessToken: realRefresh,
   fetch: fetch.bind(globalThis),
+  cache: redisCache,
 };
 
 export const createSpotifyUtils = (deps: SpotifyUtilsDeps = defaultDeps) => {
@@ -101,10 +111,11 @@ export const createSpotifyUtils = (deps: SpotifyUtilsDeps = defaultDeps) => {
   };
 
   const SPOTIFY_TOKEN_CACHE_KEY = "spotify:client-token";
-  let tokenRequest: Promise<string> | null = null; // shares one in-flight request
+  let tokenRequest: Promise<string> | null = null;
+
   const getClientToken = async (forceRefresh = false): Promise<string> => {
     if (!forceRefresh) {
-      const cached = await redisCache.get(SPOTIFY_TOKEN_CACHE_KEY);
+      const cached = await deps.cache.get(SPOTIFY_TOKEN_CACHE_KEY);
       if (cached) return cached;
     }
 
@@ -155,7 +166,7 @@ export const createSpotifyUtils = (deps: SpotifyUtilsDeps = defaultDeps) => {
 
       const ttl = Math.max(60, Number(body.expires_in ?? 3600) - 60);
 
-      await redisCache.set(
+      await deps.cache.set(
         SPOTIFY_TOKEN_CACHE_KEY,
         body.access_token,
         "EX",
