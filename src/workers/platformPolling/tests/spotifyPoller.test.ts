@@ -1,23 +1,20 @@
-import { beforeEach, describe, expect, it, mock, test } from "bun:test";
-import { Job } from "bullmq";
-import { createSpotifyPoller } from "../spotifyPoller";
-import { createPlatformPollingProcessor } from "../processPlatformPolling";
-import { SpotifyRateLimitError } from "@/errors/spotifyRateLimitError";
+import { beforeEach, describe, expect, it, mock } from "bun:test";
+
+import { createSpotifyPoller } from "../spotify/spotifyPoller";
 import type { SpotifyConnection } from "@/models/connectedPlatforms/types";
-import type { pollerData } from "@/workers/types";
-import type { WorkerUtils } from "../../shared";
 
 const fetchRecentTracks = mock();
 const redisSet = mock();
-const redisDel = mock();
 const redisGet = mock();
-const findOrCreateArtist = mock();
-const connectArtistsAndTrack = mock();
-const findOrCreateTrack = mock();
-const saveListeningHistory = mock();
-const prismaTransaction = mock();
+const redisDel = mock();
 
-const getPlatformConnection = mock<() => Promise<SpotifyConnection>>();
+const findKnownPlatformTracks = mock();
+const findKnownPlatformArtists = mock();
+const findKnownTrackISRCs = mock();
+
+const saveArtists = mock();
+const saveTracks = mock();
+const enqueueDedupe = mock();
 
 const spotifyPoller = createSpotifyPoller({
   fetchRecentTracks: fetchRecentTracks as any,
@@ -26,134 +23,99 @@ const spotifyPoller = createSpotifyPoller({
     get: redisGet as any,
     del: redisDel as any,
   },
-  // findOrCreateTrack: findOrCreateTrack as any,
-  findOrCreateArtist: findOrCreateArtist as any,
-  connectArtistsAndTrack: connectArtistsAndTrack as any,
-  saveListeningHistory: saveListeningHistory as any,
-  transaction: prismaTransaction as any,
+  findKnownPlatformTracks: findKnownPlatformTracks as any,
+  findKnownPlatformArtists: findKnownPlatformArtists as any,
+  findKnownTrackISRCs: findKnownTrackISRCs as any,
+  saveArtists: saveArtists as any,
+  saveTracks: saveTracks as any,
+  enqueueDedupe: enqueueDedupe as any,
 });
-
-const respectRateLimit = mock();
-const checkRateLimited = mock();
-
-const mockedUtils: WorkerUtils = {
-  locks: { acquireEnrichmentLock: mock() },
-  rateLimits: {
-    checkRateLimited,
-    respectRateLimit,
-    CACHE_TTL_SEC: 123,
-  },
-};
-const processPlatformPolling = createPlatformPollingProcessor({
-  utils: mockedUtils,
-  getPlatformAdapter: (platform) =>
-    ({
-      poll: spotifyPoller,
-    }) as any,
-  getPlatformConnection: getPlatformConnection as any,
-});
-
-const job = {
-  id: "test-job",
-  data: { userId: "user-1", platform: "spotify" },
-} as unknown as Job<pollerData>;
 
 const spotifyConnection: SpotifyConnection = {
-  id: "1234",
+  id: "connection-1",
   userId: "user-1",
-  connectedAt: "2026-01-01T12:00:00Z" as unknown as Date,
+  connectedAt: new Date("2026-01-01T12:00:00Z"),
   platformName: "spotify",
-  platformUserId: "123",
-  accessToken: "access",
-  refreshToken: "refresh",
-  expiresAt: "2026-01-01T12:00:00Z" as unknown as Date,
+  platformUserId: "spotify-user-1",
+  accessToken: "access-token",
+  refreshToken: "refresh-token",
+  expiresAt: new Date("2027-01-01T12:00:00Z"),
 };
 
 const track = {
-  trackName: "Track 1",
+  userId: "user-1",
+  platformTrackId: "spotify-track-1",
   platformName: "spotify",
-  playedAt: "2026-01-01T12:00:00Z",
+  trackName: "Track 1",
+  albumName: "Album 1",
+  durationMs: 180000,
+  playedAt: new Date("2026-01-01T12:00:00Z"),
   source: "spotify",
-  uploadedAt: "2026-01-01T12:01:00Z",
-  artists: [{ id: "artist-1", name: "Artist 1" }],
-} as any;
+  metadata: null,
+  isrc: "USABC1234567",
+  uploadedAt: new Date("2026-01-01T12:01:00Z"),
+  artists: [
+    {
+      platformId: "spotify-artist-1",
+      name: "Artist 1",
+    },
+  ],
+};
+
+const knownPlatformTrack = {
+  id: "platform-track-record-1",
+  trackId: "track-1",
+  platformTrackId: "spotify-track-1",
+};
+
+const knownPlatformArtist = {
+  id: "platform-artist-record-1",
+  artistId: "artist-1",
+  platformArtistId: "spotify-artist-1",
+};
+
+const knownTrackISRC = {
+  trackId: "track-1",
+  value: "USABC1234567",
+};
+
+const savedArtist = {
+  id: "artist-1",
+  name: "Artist 1",
+  platformId: "spotify-artist-1",
+};
 
 beforeEach(() => {
   fetchRecentTracks.mockReset();
   redisSet.mockReset();
-  redisDel.mockReset();
   redisGet.mockReset();
-  respectRateLimit.mockReset();
-  checkRateLimited.mockReset();
-  findOrCreateArtist.mockReset();
-  connectArtistsAndTrack.mockReset();
-  findOrCreateTrack.mockReset();
-  saveListeningHistory.mockReset();
-  prismaTransaction.mockReset();
+  redisDel.mockReset();
 
-  respectRateLimit.mockResolvedValue(undefined);
+  findKnownPlatformTracks.mockReset();
+  findKnownPlatformArtists.mockReset();
+  findKnownTrackISRCs.mockReset();
+
+  saveArtists.mockReset();
+  saveTracks.mockReset();
+  enqueueDedupe.mockReset();
+
+  redisGet.mockResolvedValue(null);
   redisSet.mockResolvedValue("OK");
   redisDel.mockResolvedValue(1);
-  redisGet.mockResolvedValue(null);
+
   fetchRecentTracks.mockResolvedValue([track]);
-  findOrCreateTrack.mockResolvedValue({ id: "track-1" });
-  findOrCreateArtist.mockResolvedValue([{ id: "artist-1" }]);
-  connectArtistsAndTrack.mockResolvedValue(undefined);
-  saveListeningHistory.mockResolvedValue(undefined);
-  prismaTransaction.mockImplementation(async (fn: () => Promise<unknown>) =>
-    fn(),
-  );
+
+  findKnownPlatformTracks.mockResolvedValue([]);
+  findKnownPlatformArtists.mockResolvedValue([]);
+  findKnownTrackISRCs.mockResolvedValue([]);
+
+  saveArtists.mockResolvedValue([savedArtist]);
+  saveTracks.mockResolvedValue(undefined);
+  enqueueDedupe.mockResolvedValue(undefined);
 });
 
 describe("spotifyPoller", () => {
-  it("processes new tracks and advances the cursor", async () => {
-    await spotifyPoller(spotifyConnection);
-
-    expect(fetchRecentTracks).toHaveBeenCalledWith(
-      spotifyConnection,
-      undefined,
-    );
-
-    expect(findOrCreateTrack).toHaveBeenCalledWith(track, "spotify");
-
-    expect(saveListeningHistory).toHaveBeenCalledWith(
-      expect.objectContaining({
-        platformName: "spotify",
-        playedAt: track.playedAt,
-      }),
-      "track-1",
-      "user-1",
-    );
-
-    expect(redisSet).toHaveBeenCalledWith(
-      "spotify-cursor:user-1",
-      new Date(track.playedAt).getTime().toString(),
-      "EX",
-      7 * 24 * 60 * 60,
-    );
-  });
-
-  it("does nothing when the poller lock is already held", async () => {
-    redisSet.mockResolvedValueOnce(null);
-
-    await spotifyPoller(spotifyConnection);
-
-    expect(getPlatformConnection).not.toHaveBeenCalled();
-    expect(fetchRecentTracks).not.toHaveBeenCalled();
-    expect(prismaTransaction).not.toHaveBeenCalled();
-  });
-
-  it("does nothing when there are no new tracks", async () => {
-    fetchRecentTracks.mockResolvedValue([]);
-
-    await spotifyPoller(spotifyConnection);
-
-    expect(prismaTransaction).not.toHaveBeenCalled();
-
-    expect(redisSet).toHaveBeenCalledTimes(1);
-  });
-
-  it("uses the existing cursor when fetching tracks", async () => {
+  it("fetches recent tracks using the current cursor", async () => {
     redisGet.mockResolvedValue("123456");
 
     await spotifyPoller(spotifyConnection);
@@ -161,57 +123,171 @@ describe("spotifyPoller", () => {
     expect(fetchRecentTracks).toHaveBeenCalledWith(spotifyConnection, "123456");
   });
 
-  it("does not advance the cursor when persistence fails", async () => {
-    saveListeningHistory.mockRejectedValue(new Error("database failure"));
+  it("passes undefined when no cursor exists", async () => {
+    redisGet.mockResolvedValue(null);
 
-    await expect(spotifyPoller(spotifyConnection)).rejects.toThrow(
-      "database failure",
-    );
-
-    expect(redisSet).not.toHaveBeenCalledWith(
-      "spotify-cursor:user-1",
-      expect.anything(),
-      "EX",
-      expect.anything(),
-    );
-  });
-
-  it("releases the lock when processing fails", async () => {
-    saveListeningHistory.mockRejectedValue(new Error("database failure"));
-
-    await expect(spotifyPoller(spotifyConnection)).rejects.toThrow(
-      "database failure",
-    );
-
-    expect(redisDel).toHaveBeenCalledWith("spotify-poll-lock:user-1");
-  });
-
-  it("releases the lock after successful processing", async () => {
     await spotifyPoller(spotifyConnection);
 
-    expect(redisDel).toHaveBeenCalledWith("spotify-poll-lock:user-1");
-  });
-
-  it("propagates a failed transaction", async () => {
-    prismaTransaction.mockRejectedValue(new Error("transaction failed"));
-
-    await expect(spotifyPoller(spotifyConnection)).rejects.toThrow(
-      "transaction failed",
+    expect(fetchRecentTracks).toHaveBeenCalledWith(
+      spotifyConnection,
+      undefined,
     );
-
-    expect(redisDel).toHaveBeenCalledWith("spotify-poll-lock:user-1");
   });
 
-  describe("429 rate limiting", () => {
-    test("handles SpotifyRateLimitError", async () => {
-      const rateLimitError = new SpotifyRateLimitError("30");
+  it("does nothing when there are no new tracks", async () => {
+    fetchRecentTracks.mockResolvedValue([]);
 
-      getPlatformConnection.mockResolvedValue(spotifyConnection);
-      fetchRecentTracks.mockRejectedValue(rateLimitError);
+    await spotifyPoller(spotifyConnection);
 
-      await processPlatformPolling(job);
+    expect(findKnownPlatformTracks).not.toHaveBeenCalled();
+    expect(findKnownPlatformArtists).not.toHaveBeenCalled();
+    expect(findKnownTrackISRCs).not.toHaveBeenCalled();
+    expect(saveArtists).not.toHaveBeenCalled();
+    expect(saveTracks).not.toHaveBeenCalled();
+    expect(enqueueDedupe).not.toHaveBeenCalled();
+    expect(redisSet).not.toHaveBeenCalled();
+  });
 
-      expect(respectRateLimit).toHaveBeenCalledWith(rateLimitError, job);
-    });
+  it("looks up known platform tracks", async () => {
+    await spotifyPoller(spotifyConnection);
+
+    expect(findKnownPlatformTracks).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          platformTrackId: {
+            in: ["spotify-track-1"],
+          },
+          platformName: "spotify",
+        },
+      }),
+    );
+  });
+
+  it("looks up known platform artists", async () => {
+    await spotifyPoller(spotifyConnection);
+
+    expect(findKnownPlatformArtists).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          platformArtistId: {
+            in: ["spotify-artist-1"],
+          },
+          platformName: "spotify",
+        },
+      }),
+    );
+  });
+
+  it("looks up known ISRC identifiers", async () => {
+    await spotifyPoller(spotifyConnection);
+
+    expect(findKnownTrackISRCs).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          type: "ISRC",
+          value: {
+            in: ["USABC1234567"],
+          },
+        },
+      }),
+    );
+  });
+
+  it("saves artists using the known platform artists", async () => {
+    findKnownPlatformArtists.mockResolvedValue([knownPlatformArtist]);
+
+    await spotifyPoller(spotifyConnection);
+
+    expect(saveArtists).toHaveBeenCalledWith(track.artists, [
+      knownPlatformArtist,
+    ]);
+  });
+
+  it("saves tracks with the bulk lookup results and saved artists", async () => {
+    findKnownPlatformTracks.mockResolvedValue([knownPlatformTrack]);
+    findKnownPlatformArtists.mockResolvedValue([knownPlatformArtist]);
+    findKnownTrackISRCs.mockResolvedValue([knownTrackISRC]);
+
+    await spotifyPoller(spotifyConnection);
+
+    expect(saveTracks).toHaveBeenCalledWith(
+      [track],
+      [knownPlatformTrack],
+      [knownTrackISRC],
+      [savedArtist],
+      "user-1",
+    );
+  });
+
+  it("deduplicates tracks before looking them up", async () => {
+    fetchRecentTracks.mockResolvedValue([
+      track,
+      {
+        ...track,
+        trackName: "Duplicate Track",
+      },
+    ]);
+
+    await spotifyPoller(spotifyConnection);
+
+    expect(findKnownPlatformTracks).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          platformTrackId: {
+            in: ["spotify-track-1"],
+          },
+        }),
+      }),
+    );
+  });
+
+  it("deduplicates artists before looking them up", async () => {
+    fetchRecentTracks.mockResolvedValue([
+      track,
+      {
+        ...track,
+        platformTrackId: "spotify-track-2",
+      },
+    ]);
+
+    await spotifyPoller(spotifyConnection);
+
+    expect(findKnownPlatformArtists).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          platformArtistId: {
+            in: ["spotify-artist-1"],
+          },
+        }),
+      }),
+    );
+  });
+
+  it("advances the cursor using the latest track's playedAt plus duration", async () => {
+    const olderTrack = {
+      ...track,
+      platformTrackId: "spotify-track-old",
+      playedAt: new Date("2026-01-01T10:00:00Z"),
+      durationMs: 120000,
+    };
+
+    const latestTrack = {
+      ...track,
+      platformTrackId: "spotify-track-latest",
+      playedAt: new Date("2026-01-01T12:00:00Z"),
+      durationMs: 180000,
+    };
+
+    fetchRecentTracks.mockResolvedValue([olderTrack, latestTrack]);
+
+    await spotifyPoller(spotifyConnection);
+
+    const expectedCursor =
+      latestTrack.playedAt.getTime() + latestTrack.durationMs;
+
+    expect(redisSet).toHaveBeenCalledWith(
+      "spotify-cursor:user-1",
+      String(expectedCursor),
+    );
   });
 });
