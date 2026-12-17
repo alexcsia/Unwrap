@@ -1,0 +1,12 @@
+[
+  {
+    "origin": [
+      "https://unwrap-frontend-mtqp.vercel.app",
+      "http://localhost:5173",
+      "http://localhost:4173"
+    ],
+    "method": ["PUT"],
+    "responseHeader": ["Content-Type", "x-goog-content-length-range"],
+    "maxAgeSeconds": 3600
+  }
+]
