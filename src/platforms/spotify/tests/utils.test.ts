@@ -11,14 +11,18 @@ const cacheMock = {
   get: mock(),
   set: mock(),
 };
+const rateGateMock = {
+  blockedFor: mock(),
+  block: mock(),
+};
 
 const { fetchRecentTracks, getSpotifyArtistIds } = createSpotifyUtils({
   refreshAccessToken: refreshAccessToken as any,
   fetch: fetchMock as any,
   createClient: createClientMock as any,
   cache: cacheMock as any,
+  rateGate: rateGateMock,
 });
-
 const user: SpotifyConnection = {
   userId: "user-123",
   accessToken: "access-token",
@@ -82,9 +86,11 @@ beforeEach(() => {
   cacheMock.set.mockReset();
 
   refreshAccessToken.mockResolvedValue("new-access-token");
+  rateGateMock.blockedFor.mockReset();
+  rateGateMock.block.mockReset();
 
-  // Default to a cached client token so metadata tests don't
-  // need to mock the client-credentials endpoint.
+  rateGateMock.blockedFor.mockResolvedValue(0);
+  rateGateMock.block.mockResolvedValue(undefined);
   cacheMock.get.mockResolvedValue("client-token");
   cacheMock.set.mockResolvedValue("OK");
 });
@@ -302,49 +308,65 @@ describe("getSpotifyArtistIds", () => {
   });
 
   test("refreshes client token and retries on 401", async () => {
-    // First request uses the cached, expired token.
-    cacheMock.get.mockResolvedValueOnce("expired-token");
+    const originalClientId = process.env.SPOTIFY_CLIENT_ID;
+    const originalClientSecret = process.env.SPOTIFY_CLIENT_SECRET;
 
-    fetchMock
-      // Initial tracks request fails with 401.
-      .mockResolvedValueOnce(errorResponse(401))
-      // Force-refresh requests a new client token.
-      .mockResolvedValueOnce(
-        jsonResponse({
-          access_token: "new-client-token",
-          expires_in: 3600,
-        }),
-      )
-      // Retry tracks request succeeds.
-      .mockResolvedValueOnce(
-        jsonResponse({
-          tracks: [mockTrackMetadata()],
-        }),
+    process.env.SPOTIFY_CLIENT_ID = "test-client-id";
+    process.env.SPOTIFY_CLIENT_SECRET = "test-client-secret";
+
+    try {
+      cacheMock.get.mockResolvedValueOnce("expired-token");
+
+      fetchMock
+        .mockResolvedValueOnce(errorResponse(401))
+        .mockResolvedValueOnce(
+          jsonResponse({
+            access_token: "new-client-token",
+            expires_in: 3600,
+          }),
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({
+            tracks: [mockTrackMetadata()],
+          }),
+        );
+
+      const result = await getSpotifyArtistIds(["sp-track-1"]);
+
+      expect(result).toEqual([
+        {
+          trackId: "sp-track-1",
+          artists: [
+            {
+              platformId: "artist-1",
+              name: "Test Artist",
+            },
+          ],
+          isrc: "USRC12345678",
+        },
+      ]);
+
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+
+      expect(cacheMock.set).toHaveBeenCalledWith(
+        "spotify:client-token",
+        "new-client-token",
+        "EX",
+        3540,
       );
+    } finally {
+      if (originalClientId === undefined) {
+        delete process.env.SPOTIFY_CLIENT_ID;
+      } else {
+        process.env.SPOTIFY_CLIENT_ID = originalClientId;
+      }
 
-    const result = await getSpotifyArtistIds(["sp-track-1"]);
-
-    expect(result).toEqual([
-      {
-        trackId: "sp-track-1",
-        artists: [
-          {
-            platformId: "artist-1",
-            name: "Test Artist",
-          },
-        ],
-        isrc: "USRC12345678",
-      },
-    ]);
-
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-
-    expect(cacheMock.set).toHaveBeenCalledWith(
-      "spotify:client-token",
-      "new-client-token",
-      "EX",
-      3540,
-    );
+      if (originalClientSecret === undefined) {
+        delete process.env.SPOTIFY_CLIENT_SECRET;
+      } else {
+        process.env.SPOTIFY_CLIENT_SECRET = originalClientSecret;
+      }
+    }
   });
 
   test("filters null tracks returned by Spotify", async () => {

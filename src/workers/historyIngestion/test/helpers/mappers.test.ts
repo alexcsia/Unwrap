@@ -17,10 +17,6 @@ const baseRawEntry = {
   metadata: undefined,
 };
 
-beforeEach(() => {
-  // No mocks are currently needed by these mapper tests.
-});
-
 describe("toSpotifyDTOs", () => {
   test("should map UploadData and artists to Spotify DTOs", () => {
     const entry: UploadData = {

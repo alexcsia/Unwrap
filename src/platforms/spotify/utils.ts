@@ -5,7 +5,11 @@ import { refreshAccessToken as realRefresh } from "@/platforms/spotify/auth";
 import { SpotifyApi } from "@spotify/web-api-ts-sdk";
 import z from "zod";
 import { redisCache } from "@/lib/redis";
-import { spotifyFetch } from "@/workers/shared/spotifyFetch";
+import {
+  spotifyFetch,
+  type SpotifyRateGate,
+} from "@/workers/shared/spotifyFetch";
+import { spotifyGate } from "@/lib/rateGate";
 
 type RecentTracksInput = z.infer<typeof recentTracksInput>;
 
@@ -39,6 +43,7 @@ export type SpotifyUtilsDeps = {
       seconds: number,
     ) => Promise<unknown>;
   };
+  rateGate: SpotifyRateGate;
 };
 
 const defaultDeps: SpotifyUtilsDeps = {
@@ -52,6 +57,7 @@ const defaultDeps: SpotifyUtilsDeps = {
   refreshAccessToken: realRefresh,
   fetch: fetch.bind(globalThis),
   cache: redisCache,
+  rateGate: spotifyGate,
 };
 
 export const createSpotifyUtils = (deps: SpotifyUtilsDeps = defaultDeps) => {
@@ -67,6 +73,7 @@ export const createSpotifyUtils = (deps: SpotifyUtilsDeps = defaultDeps) => {
       deps.fetch,
       `https://api.spotify.com/v1/me/player/recently-played?${params}`,
       { headers: { Authorization: `Bearer ${user.accessToken}` } },
+      deps.rateGate,
     );
 
     if (response.status === 401 && !retried) {
@@ -144,6 +151,7 @@ export const createSpotifyUtils = (deps: SpotifyUtilsDeps = defaultDeps) => {
           },
           body: "grant_type=client_credentials",
         },
+        deps.rateGate,
       );
 
       if (!res.ok) {
@@ -214,6 +222,7 @@ export const createSpotifyUtils = (deps: SpotifyUtilsDeps = defaultDeps) => {
             Authorization: `Bearer ${token}`,
           },
         },
+        deps.rateGate,
       );
 
       if (response.status === 401) {
@@ -228,6 +237,7 @@ export const createSpotifyUtils = (deps: SpotifyUtilsDeps = defaultDeps) => {
               Authorization: `Bearer ${token}`,
             },
           },
+          deps.rateGate,
         );
       }
 
