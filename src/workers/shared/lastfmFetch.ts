@@ -41,7 +41,7 @@ export const lastfmFetch = async (
 
   const res = await fetchFn(url, init);
 
-  if (res.status === 429) {
+  if (res.status === 29) {
     const waitMs = getRetryAfterMs(res.headers.get("retry-after"));
 
     await lastfmGate.block(waitMs);
