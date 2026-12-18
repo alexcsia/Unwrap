@@ -28,7 +28,7 @@ export const generalLimiter = rateLimit({
  * Prevents brute-force login attempts.
  *
  * Limits:
- * - 5 requests per 15 minutes
+ * - 10 requests per 15 minutes
  * - Skips successful requests
  *
  * Behavior:
@@ -37,7 +37,7 @@ export const generalLimiter = rateLimit({
 
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5, //  5 requests per windowMs
+  max: 10, //  5 requests per windowMs
   skipSuccessfulRequests: true,
   message: "Too many login attempts, please try again later.",
 });
