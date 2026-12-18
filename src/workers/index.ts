@@ -1,5 +1,6 @@
 import { redisConnection, redisCache } from "@/lib/redis";
 import { waitForRedis } from "@/lib/utils";
+import { startWorkers } from "./startWorkers";
 
 async function main() {
   try {
@@ -13,18 +14,8 @@ async function main() {
     process.exit(1);
   }
 
-  const { historyWorker } =
-    await import("./historyIngestion/historyIngestion.worker");
-  const { deleteUserWorker } = await import("./userDeletion/deleteUser.worker");
-  const { pollerWorker } = await import("./platformPolling/poller.worker");
-  const { musicBrainzWorker } =
-    await import("./musicBrainzEnrichment/enrichment.worker");
-  const { lastfmWorker } = await import("./lastfmEnrichment/enrichment.worker");
-  const { maintenanceWorker, scheduleTrackSweep } =
-    await import("./maintenance/maintenance.worker");
-  await scheduleTrackSweep();
+  const stopWorkers = await startWorkers();
 
-  console.log("[worker] all workers started");
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
@@ -35,14 +26,7 @@ async function main() {
       process.exit(1);
     }, 15_000).unref();
     try {
-      await Promise.all([
-        historyWorker.close(),
-        deleteUserWorker.close(),
-        pollerWorker.close(),
-        musicBrainzWorker.close(),
-        lastfmWorker.close(),
-        maintenanceWorker.close(),
-      ]);
+      await stopWorkers();
       await Promise.all([redisConnection.quit(), redisCache.quit()]);
     } catch (e) {
       console.error("[worker] shutdown error", e);

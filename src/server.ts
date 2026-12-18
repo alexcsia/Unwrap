@@ -36,6 +36,12 @@ async function main() {
   const closeHttp = () =>
     new Promise<void>((resolve) => httpServer.close(() => resolve()));
 
+  let stopWorkers: (() => Promise<void>) | null = null;
+  if (process.env.RUN_WORKERS === "true") {
+    const { startWorkers } = await import("./workers/startWorkers");
+    stopWorkers = await startWorkers();
+  }
+
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
