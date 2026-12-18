@@ -1,5 +1,6 @@
 import { randomBytes } from "crypto";
 import { redisCache } from "@/lib/redis";
+import { ApiError } from "@/errors/ApiError";
 
 export const STATE_TTL_SECONDS = 10 * 60; // 10 min
 
@@ -9,6 +10,14 @@ export const createOAuthState = async (
   userId: string,
   platform: string,
 ): Promise<string> => {
+  if (typeof userId !== "string" || typeof platform !== "string") {
+    throw new ApiError(
+      500,
+      "DEFAULT",
+      `Invalid OAuth state arguments: userId=${typeof userId}, platform=${typeof platform}`,
+    );
+  }
+
   const state = randomBytes(32).toString("hex");
   await redisCache.set(
     keyFor(state),
