@@ -4,15 +4,28 @@ import prisma from "@/utils/prisma.util";
 import { pollQueue } from "@/lib/queue";
 import { disconnectUser } from "@/models/connectedPlatforms";
 import { lastfmFetch } from "@/workers/shared/lastfmFetch";
+import { createOAuthState } from "../shared/auth";
 
 export const initiateOAuth = async (
-  res: Response,
+  userId: string,
 ): Promise<{ redirectUrl: string }> => {
   const API_KEY = process.env.LASTFM_API_KEY;
-  if (!API_KEY) {
-    throw new ApiError(500, "DEFAULT", "Missing LASTFM_API_KEY");
+  const CALLBACK_URI = process.env.LASTFM_CALLBACK_URI;
+
+  if (!API_KEY || !CALLBACK_URI) {
+    throw new ApiError(500, "DEFAULT", "Missing Last.fm OAuth configuration");
   }
-  return { redirectUrl: `https://www.last.fm/api/auth/?api_key=${API_KEY}` };
+
+  const state = await createOAuthState(userId, "lastfm");
+
+  const callbackUrl = new URL(CALLBACK_URI);
+  callbackUrl.searchParams.set("state", state);
+
+  const authUrl = new URL("https://www.last.fm/api/auth/");
+  authUrl.searchParams.set("api_key", API_KEY);
+  authUrl.searchParams.set("cb", callbackUrl.toString());
+
+  return { redirectUrl: authUrl.toString() };
 };
 
 export const handleLastfmCallback = async (
