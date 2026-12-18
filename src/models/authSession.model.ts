@@ -22,8 +22,8 @@ export const saveRefreshToken = async (
 export const deleteRefreshToken = async (
   client: Prisma.TransactionClient,
   userId: string,
-) => {
-  await client.internalAuthSessions.delete({
-    where: { userId: userId },
+): Promise<void> => {
+  await client.internalAuthSessions.deleteMany({
+    where: { userId },
   });
 };
