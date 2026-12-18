@@ -21,7 +21,7 @@ router.get(
   connectPlatformController,
 );
 
-router.get("/callback/:platform", checkAuth, platformCallbackController);
+router.get("/callback/:platform", platformCallbackController);
 
 router.get("/refresh", refreshController);
 

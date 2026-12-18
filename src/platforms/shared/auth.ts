@@ -19,18 +19,9 @@ export const createOAuthState = async (
   return state;
 };
 
-export const consumeOAuthState = async (
-  userId: string,
-  platform: string,
-  state: string,
-): Promise<boolean> => {
-  const raw = await redisCache.getdel(keyFor(state));
-  if (!raw) return false;
-
-  try {
-    const parsed = JSON.parse(raw) as { userId: string; platform: string };
-    return parsed.userId === userId && parsed.platform === platform;
-  } catch {
-    return false;
-  }
+export const consumeOAuthState = async (platform: string, state: string) => {
+  const raw = await redisCache.getdel(`oauth:state:${state}`);
+  if (!raw) return null;
+  const data = JSON.parse(raw);
+  return data.platform === platform ? (data.userId as string) : null;
 };
