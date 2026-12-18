@@ -150,6 +150,12 @@ export const exchangeSpotifyCode = async (
     },
   );
 
+  await pollQueue.add(
+    "poll-now",
+    { userId: userConnectedPlatform.userId, platform: "spotify" },
+    { jobId: `poll-now:${Date.now()}`, removeOnComplete: true },
+  );
+
   return { access_token, refresh_token, expires_in };
 };
 

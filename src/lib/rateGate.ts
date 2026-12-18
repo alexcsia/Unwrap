@@ -27,5 +27,5 @@ export const createRateGate = (platform: string, maxPerSecond: number) => ({
   },
 });
 
-export const spotifyGate = createRateGate("spotify", 3);
+export const spotifyGate = createRateGate("spotify", 2);
 export const lastfmGate = createRateGate("lastfm", 4);

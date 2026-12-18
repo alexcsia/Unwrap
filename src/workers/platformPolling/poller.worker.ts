@@ -29,3 +29,7 @@ pollerWorker.on("failed", (job, err) =>
 pollerWorker.on("error", (err) =>
   console.error(`[Poller] Connection error:`, err),
 );
+
+pollerWorker.on("ready", () => {
+  console.log("[Poller] ready");
+});
