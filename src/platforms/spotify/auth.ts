@@ -279,15 +279,6 @@ export const handleSpotifyCallback = async (
     );
   }
 
-  const ok = await consumeOAuthState(userId, "spotify", state);
-  if (!ok) {
-    throw new ApiError(
-      400,
-      "SPOTIFY_API_ERROR",
-      `Spotify OAuth state mismatch, code: ${code}, state:${state}`,
-    );
-  }
-
   if (typeof code !== "string" || code.length === 0) {
     throw new ApiError(400, "BAD_REQUEST", "Missing authorization code");
   }
