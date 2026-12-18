@@ -7,6 +7,7 @@ import { lastfmFetch } from "@/workers/shared/lastfmFetch";
 import { createOAuthState } from "../shared/auth";
 
 export const initiateOAuth = async (
+  _res: Response,
   userId: string,
 ): Promise<{ redirectUrl: string }> => {
   const API_KEY = process.env.LASTFM_API_KEY;
