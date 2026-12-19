@@ -14,30 +14,8 @@ export async function startWorkers() {
   await scheduleTrackSweep();
 
   console.log("[worker] all workers started");
-  console.log("[debug] poll workers:", (await pollQueue.getWorkers()).length);
-  console.log("[debug] poll counts:", await pollQueue.getJobCounts());
-
-  //debug
-  const heartbeat = setInterval(async () => {
-    try {
-      console.log(
-        "[heartbeat]",
-        new Date().toISOString(),
-        await pollQueue.getJobCounts(
-          "waiting",
-          "active",
-          "delayed",
-          "failed",
-          "completed",
-        ),
-      );
-    } catch (e) {
-      console.error("[heartbeat] failed", e);
-    }
-  }, 60_000);
 
   return async function stopWorkers() {
-    clearInterval(heartbeat);
     await Promise.all([
       historyWorker.close(),
       deleteUserWorker.close(),
