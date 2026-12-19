@@ -2,6 +2,7 @@ import { Worker } from "bullmq";
 import { redisCache, redisConnection } from "@/lib/redis";
 import { musicBrainzQueue } from "@/lib/queue";
 import { MBProcessor, MusicBrainzRateLimitError } from "./processor";
+import { idleOptions } from "../shared/idleOptions";
 
 const processor = MBProcessor();
 
@@ -43,6 +44,7 @@ export const musicBrainzWorker = new Worker(
       duration: 1_500,
     },
     lockDuration: 60_000,
+    ...idleOptions,
   },
 );
 

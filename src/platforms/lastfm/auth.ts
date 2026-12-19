@@ -44,7 +44,7 @@ export const handleLastfmCallback = async (
   await saveLastfmSession(session, userId);
 
   const intervalMs =
-    process.env.NODE_ENV === "production" ? 30 * 60 * 1000 : 60 * 1000;
+    process.env.NODE_ENV === "production" ? 60 * 60 * 1000 : 60 * 1000;
 
   await pollQueue.add(
     `poll:${userId}`,

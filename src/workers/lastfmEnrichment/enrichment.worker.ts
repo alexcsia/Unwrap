@@ -2,6 +2,7 @@ import { Worker, UnrecoverableError } from "bullmq";
 import { redisConnection } from "@/lib/redis";
 import { lastfmQueue } from "@/lib/queue";
 import { lastfmProcessor } from "./processor";
+import { idleOptions } from "../shared/idleOptions";
 
 export class LastfmNotFoundError extends UnrecoverableError {
   constructor(public readonly url: string) {
@@ -25,7 +26,7 @@ export const lastfmWorker = new Worker(
 
   async (job) => {
     try {
-      return processor(job);
+      return await processor(job);
     } catch (err) {
       if (err instanceof LastfmRateLimitError) {
         await lastfmQueue.rateLimit(err.retryAfterMs);
@@ -43,6 +44,7 @@ export const lastfmWorker = new Worker(
       duration: 1_100,
     },
     lockDuration: 60_000,
+    ...idleOptions,
   },
 );
 

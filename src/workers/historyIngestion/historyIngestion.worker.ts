@@ -7,6 +7,7 @@ import type {
 } from "../types";
 import { processIngestBatch } from "./processIngestionBatch";
 import { processUploadImport } from "./processUploadImport";
+import { idleOptions } from "../shared/idleOptions";
 
 export const historyWorker = new Worker<HistoryJobData>(
   "history-ingestion",
@@ -28,8 +29,7 @@ export const historyWorker = new Worker<HistoryJobData>(
       duration: 1000,
     },
     lockDuration: 120_000,
-    drainDelay: 30,
-    stalledInterval: 300_000,
+    ...idleOptions,
   },
 );
 

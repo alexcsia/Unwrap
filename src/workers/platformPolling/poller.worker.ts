@@ -2,6 +2,7 @@ import type { pollerData } from "../types";
 import { Worker } from "bullmq";
 import { redisConnection } from "@/lib/redis";
 import { processPlatformPolling } from "./processPlatformPolling";
+import { idleOptions } from "../shared/idleOptions";
 
 export const pollerWorker = new Worker<pollerData>(
   "platform-poll",
@@ -17,6 +18,7 @@ export const pollerWorker = new Worker<pollerData>(
     lockDuration: 60000,
     removeOnComplete: { count: 100 },
     removeOnFail: { count: 500 },
+    ...idleOptions,
   },
 );
 
