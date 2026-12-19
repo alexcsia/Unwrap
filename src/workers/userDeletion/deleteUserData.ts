@@ -1,8 +1,10 @@
 import prisma from "@/utils/prisma.util";
 
+const BATCH = 5000;
+
 export const deleteUserData = async (
   userId: string,
-  BATCH_SIZE: number,
+  BATCH_SIZE: number = BATCH,
   onBatch?: (deleted: number) => void,
 ) => {
   let continueDeleting = true;
@@ -30,6 +32,8 @@ export const deleteUserData = async (
       console.log("Deleted:", totalDeleted, "rows");
     }
   }
+
+  //finally delete the soft deleted user completely
 
   return totalDeleted;
 };

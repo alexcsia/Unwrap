@@ -139,7 +139,7 @@ export const exchangeSpotifyCode = async (
     },
   });
 
-  REPEAT = NODE_ENV !== "production" ? 0.5 * 60 * 1000 : 30 * 60 * 1000;
+  REPEAT = NODE_ENV !== "production" ? 0.5 * 60 * 1000 : 60 * 60 * 1000;
 
   await pollQueue.add(
     `poll:${userConnectedPlatform.userId}`,

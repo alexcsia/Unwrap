@@ -9,6 +9,8 @@ import { enqueueArtistsMerge } from "../merger/mergeArtists";
 import { processTrackMerge } from "../merger/processor";
 import { processArtistMerge } from "../merger/mergeArtists";
 import { dedupeUserHistory } from "../dedupeAndEnrich/dedupe";
+import { idleOptions } from "../shared/idleOptions";
+import { deleteUserData } from "../userDeletion/deleteUserData";
 
 let REPEAT;
 const NODE_ENV = process.env.NODE_ENV;
@@ -162,6 +164,8 @@ export const maintenanceWorker = new Worker(
   maintenanceQueue.name,
   async (job) => {
     switch (job.name) {
+      case "delete-user":
+        return deleteUserData(job.data.userId);
       case "merge-tracks":
         return processTrackMerge(job.data);
       case "merge-artists":
@@ -180,9 +184,8 @@ export const maintenanceWorker = new Worker(
   {
     concurrency: 1,
     connection: redisConnection,
-    drainDelay: 30,
-    stalledInterval: 300_000,
     lockDuration: 120_000,
+    ...idleOptions,
   },
 );
 
@@ -193,8 +196,10 @@ maintenanceWorker.on("error", (err) =>
   console.error("[maintenance] worker error", err),
 );
 
-if (NODE_ENV !== "production") REPEAT = 0.5 * 60 * 1000;
-else REPEAT = 30 * 60 * 1000;
+REPEAT =
+  NODE_ENV === "production"
+    ? 6 * 60 * 60 * 1000 // 6 hours
+    : 10 * 60 * 1000;
 
 export const scheduleTrackSweep = () =>
   maintenanceQueue.upsertJobScheduler(

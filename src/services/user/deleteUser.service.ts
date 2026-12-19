@@ -1,8 +1,7 @@
 import prisma from "@/utils/prisma.util";
-import { deleteQueue } from "@/lib/queue";
+import { deleteQueue, maintenanceQueue } from "@/lib/queue";
 
 export const deleteUserService = async (userId: string) => {
-  console.log("In service");
   await softDeleteUser(userId);
   await deleteConnectedPlatforms(userId);
   await deleteInternalAuthSessions(userId);
@@ -10,9 +9,7 @@ export const deleteUserService = async (userId: string) => {
 };
 
 export const queueDeletionJob = async (userId: string) => {
-  console.log("Creating job");
-
-  const createdJob = deleteQueue.add(
+  const createdJob = maintenanceQueue.add(
     "delete-user",
     { userId: userId },
     {
