@@ -23,7 +23,6 @@ router.post(
   checkAuth,
   validatePlatform,
   validateRequest(uploadHistorySchema, "body"),
-  createIdempotencyMiddleware(),
   uploadHistoryController,
 );
 
