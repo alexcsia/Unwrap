@@ -107,7 +107,6 @@ model Artist {
 
 model User {
   id           String   @id @default(uuid())
-  // spotifyId    String   @unique
   displayName  String
   email        String   @unique
   passwordHash String
@@ -117,10 +116,9 @@ model User {
   internalSessions   InternalAuthSessions[]
   connectedPlatforms ConnectedPlatforms[]
   exclusions         Exclusion[]
+   uploads            Upload[]
 
-  // ADD CHECKS
-  // @@check(char_length(email) >= 3 AND char_length(email) <= 254)
-  // @@check(char_length(displayName) >= 3 AND char_length(displayName) <= 30)
+  
 }
 
 model InternalAuthSessions {
@@ -170,5 +168,26 @@ model Exclusion {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
 
   @@unique([userId, type, targetId])
+  @@index([userId])
+}
+enum UploadStatus {
+  PENDING
+  QUEUED
+  IMPORTING
+  DONE
+  FAILED
+}
+
+model Upload {
+  id         String       @id @default(uuid())
+  userId     String
+  platform   String
+  objectName String       @unique
+  status     UploadStatus @default(PENDING)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
   @@index([userId])
 }
