@@ -8,7 +8,6 @@ import { searchEntityController } from "@/controllers/listening-history/searchEn
 import { validatePlatform } from "@/middleware/platform.middleware";
 import { checkAuth } from "@/middleware/auth.middleware";
 import { generalLimiter } from "@/middleware/rateLimit.middleware";
-import { createIdempotencyMiddleware } from "@/middleware/idempotency/idempotency.middleware";
 import { validateRequest } from "@/middleware/validateRequest.middleware";
 import { searchEntitiesSchema, uploadHistorySchema } from "@/schemas";
 
